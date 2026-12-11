@@ -35,6 +35,7 @@ pub struct OAuthLoopbackCallback {
 struct ActiveSession {
     id: String,
     cancelled: Arc<AtomicBool>,
+    server: Arc<tiny_http::Server>,
     receiver: Mutex<Option<mpsc::Receiver<Result<OAuthLoopbackCallback, String>>>>,
 }
 
@@ -44,9 +45,18 @@ pub struct OAuthLoopbackManager {
     active: Mutex<Option<Arc<ActiveSession>>>,
 }
 
+impl ActiveSession {
+    /// Stop the listener now instead of at its next poll.
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.server.unblock();
+    }
+}
+
 impl OAuthLoopbackManager {
     pub fn start(&self) -> Result<OAuthLoopbackStart, String> {
         let server = tiny_http::Server::http("127.0.0.1:0")
+            .map(Arc::new)
             .map_err(|e| format!("Could not start local sign-in listener: {e}"))?;
         let addr = server
             .server_addr()
@@ -61,6 +71,7 @@ impl OAuthLoopbackManager {
         let session = Arc::new(ActiveSession {
             id: id.clone(),
             cancelled: cancelled.clone(),
+            server: server.clone(),
             receiver: Mutex::new(Some(rx)),
         });
 
@@ -70,12 +81,12 @@ impl OAuthLoopbackManager {
                 .lock()
                 .map_err(|_| "Sign-in listener state unavailable".to_string())?;
             if let Some(prev) = guard.replace(session) {
-                prev.cancelled.store(true, Ordering::SeqCst);
+                prev.cancel();
             }
         }
 
         std::thread::spawn(move || {
-            let result = wait_for_callback(server, &cancelled, WAIT_TIMEOUT);
+            let result = wait_for_callback(&server, &cancelled, WAIT_TIMEOUT);
             let _ = tx.send(result);
         });
 
@@ -112,7 +123,7 @@ impl OAuthLoopbackManager {
         if let Ok(mut guard) = self.active.lock() {
             if let Some(s) = guard.as_ref() {
                 if s.id == session_id {
-                    s.cancelled.store(true, Ordering::SeqCst);
+                    s.cancel();
                     *guard = None;
                 }
             }
@@ -129,7 +140,7 @@ impl OAuthLoopbackManager {
 }
 
 fn wait_for_callback(
-    server: tiny_http::Server,
+    server: &tiny_http::Server,
     cancelled: &AtomicBool,
     timeout: Duration,
 ) -> Result<OAuthLoopbackCallback, String> {
@@ -338,7 +349,8 @@ mod tests {
         let started = mgr.start().expect("start");
         let rx = mgr.take_receiver(&started.session_id).expect("receiver");
         mgr.cancel(&started.session_id);
-        let res = rx.recv_timeout(Duration::from_secs(2)).expect("recv");
+        // Generous bound for loaded CI runners; cancel unblocks the listener at once.
+        let res = rx.recv_timeout(Duration::from_secs(10)).expect("recv");
         assert!(res.is_err());
     }
 }

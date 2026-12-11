@@ -7,7 +7,7 @@ set -u
 
 BIN="${1:?usage: smoke-app.sh <path-to-binary>}"
 SECONDS_TO_SURVIVE=15
-LOG="$(mktemp -t mtcb-smoke)"
+LOG="$(mktemp "${TMPDIR:-/tmp}/mtcb-smoke.XXXXXX")"
 
 if [ ! -x "$BIN" ]; then
   echo "smoke FAIL: $BIN not found or not executable"
