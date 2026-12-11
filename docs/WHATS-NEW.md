@@ -4,7 +4,15 @@ Reviewed against the working source on November 6, 2026.
 
 ## Release status
 
-The latest published installer is [v0.1.6](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.6).
+The latest published installer is [v0.1.7](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.7).
+
+### New in v0.1.7
+
+- **Automatic pull from MyTownCart:** item changes are pulled every 5 minutes, when the window regains focus and when the connection returns. Imported items keep their barcode and MRP.
+- **Manual publishing:** items go to MyTownCart only when you press Publish, and arrive as hidden listings for you to review. Photo uploads during sync never make a listing visible.
+- **Desktop sign-in through MyTownCart:** sign in with your MyTownCart account in the browser. Billing stays tied to the first shop it signs in to; the sidebar prompts you when the session expires.
+- **Sales across devices:** stock sold on one Billing device reaches your other connected devices without being counted twice.
+- **Simpler MyTownCart screen:** the separate sync panels are replaced by one MyTownCart screen. Signing out of the web app keeps your local data.
 
 ### New in v0.1.6
 
