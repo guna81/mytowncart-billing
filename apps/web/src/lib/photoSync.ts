@@ -48,7 +48,7 @@ export function decidePhotoAction(input: {
 }): "pull" | "push" | "none" {
   const { remoteId, remoteAt, local, seen } = input;
   if (remoteId !== null && local === null) return "pull";
-  if (remoteId === null && local !== null) return "none"; // the normal upload step sends it
+  if (remoteId === null && local !== null) return "none"; // first-photo publishing is explicit
   if (remoteId === null || local === null) return "none";
   if (seen === undefined) return "none"; // first look: record only
   const remoteChanged = seen.r !== remoteId;
@@ -111,7 +111,7 @@ export async function syncPhotos(
         const photo = await repo.readItemImage(main.id);
         if (photo && photo.imageHash === main.imageHash) {
           const blob = new Blob([photo.bytes as BlobPart], { type: IMAGE_MIME[sniffImage(photo.bytes) ?? "jpeg"] });
-          const sent = await connector.uploadImage(r.externalId, blob, true);
+          const sent = await connector.uploadImage(r.externalId, blob, true, { preserveVisibility: true });
           await repo.recordImageUploads([
             { itemId, imageHash: main.imageHash, uploadedAt: localIsoTimestamp(new Date()) },
           ]);

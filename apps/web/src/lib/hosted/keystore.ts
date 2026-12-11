@@ -40,14 +40,17 @@ async function getSecret(key: string): Promise<string | null> {
   }
 }
 
-async function setSecret(key: string, value: string): Promise<void> {
+async function seal(value: string, key: CryptoKey): Promise<Sealed> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const data = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv: iv as BufferSource },
-    await deviceKey(),
+    { name: "AES-GCM", iv: iv as BufferSource }, key,
     new TextEncoder().encode(value) as BufferSource,
   );
-  await idbSet(PREFIX + key, { iv, data } satisfies Sealed);
+  return { iv, data };
+}
+
+async function setSecret(key: string, value: string): Promise<void> {
+  await idbSet(PREFIX + key, await seal(value, await deviceKey()));
 }
 
 export const hostedInvoke: Invoke = async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {

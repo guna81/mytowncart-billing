@@ -85,8 +85,8 @@ export async function ensureBackupKey(): Promise<"ready" | "private_setup"> {
  * The key to seal the next backup with. In managed mode, first make sure the
  * server holds it; if another device set up a different key first, switch to
  * that one (nothing was uploaded with ours yet, because this runs before every
- * upload). Sign-in errors are thrown; other failures still return the local
- * key so the backup is attempted anyway.
+ * upload). If escrow fails in managed mode, throw so we never upload a backup
+ * encrypted with a key neither the server nor the seller holds.
  */
 export async function keyForBackup(): Promise<Uint8Array> {
   const key = await localKey();
@@ -106,9 +106,12 @@ export async function keyForBackup(): Promise<Uint8Array> {
         return server.key;
       }
       // The seller chose to keep their own key on another device.
-      if (server?.mode === "private") await idbSet(MODE_KEY, "private");
+      if (server?.mode === "private") {
+        await idbSet(MODE_KEY, "private");
+        return key;
+      }
     }
-    return key;
+    throw err;
   }
 }
 

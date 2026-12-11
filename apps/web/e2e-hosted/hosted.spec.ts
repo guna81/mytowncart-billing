@@ -40,6 +40,8 @@ function fakeServer() {
   const backups: Stored[] = [];
   const pending = new Map<string, Record<string, unknown>>();
   const uploads: Buffer[] = [];
+  const backupOwners = new Map<string, string>();
+  const drafts: Record<string, unknown>[] = [];
   const keySetting: { mode: string | null; key: string | null } = { mode: null, key: null };
   const oauthClients = new Map<string, { redirectUris: string[] }>();
   const oauthCodes = new Map<string, { clientId: string; redirectUri: string; challenge: string; scope: string }>();
@@ -47,12 +49,15 @@ function fakeServer() {
   let clientSeq = 0;
   let codeSeq = 0;
 
+  let sellerId = "s1";
+
   async function install(context: BrowserContext) {
     await context.route(`${API}/**`, async (route) => {
       const req = route.request();
       const url = new URL(req.url());
       const path = url.pathname.replace("/api/v1/integrations", "");
       const method = req.method();
+      const authenticatedShop = req.headers().authorization === "Bearer mtc_s2" ? "s2" : "s1";
       if (method === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
       if (path === "/oauth/register/" && method === "POST") {
         const body = req.postDataJSON() as { redirect_uris: string[] };
@@ -97,7 +102,7 @@ function fakeServer() {
           expect(expectedChallenge).toBe(auth!.challenge);
           oauthCodes.delete(body.code ?? "");
           return json(route, {
-            access_token: "mtc_test",
+            access_token: sellerId === "s2" ? "mtc_s2" : "mtc_test",
             token_type: "Bearer",
             expires_in: 3600,
             refresh_token: "mtr_test",
@@ -111,10 +116,40 @@ function fakeServer() {
       }
       if (path === "/me/") {
         return json(route, {
-          seller: { id: "s1", name: "Test Kirana", is_approved: true }, scopes: SCOPES, api_version: "v1",
+          seller: {
+            id: authenticatedShop,
+            name: authenticatedShop === "s1" ? "Test Kirana" : "Second shop",
+            is_approved: true,
+            phone: "9876543210",
+            address: "12 MG Road, Chennai",
+            image_url: null,
+          },
+          scopes: SCOPES,
+          api_version: "v1",
           min_billing_app_version: "0.0.1",
           limits: { bulk_max_items: 100, image_max_bytes: 5242880, min_poll_interval: 120, backup_max_bytes: 52428800 },
         });
+      }
+      if (path === "/api/v1/products/categories/") {
+        return json(route, { results: [{ id: "category-1", name: "Snacks", parent: null, is_active: true }], next: null });
+      }
+      if (path === "/products/" && method === "GET") return json(route, { results: [], next: null });
+      if (path === "/products/bulk-upsert/" && method === "POST") {
+        const { items } = req.postDataJSON() as { items: Record<string, unknown>[] };
+        drafts.push(...items);
+        return json(route, { results: items.map((item) => ({
+          external_id: item.external_id, product_id: "product-1", variant_id: "variant-1",
+          status: "created", visible: false, error: null,
+        })) });
+      }
+      if (path === "/stock/snapshot/") {
+        const { external_ids } = req.postDataJSON() as { external_ids: string[] };
+        return json(route, { epoch: "epoch", watermark: 1, items: external_ids.map((external_id) => ({
+          external_id, variant_id: "variant-1", stock: 0, revision: 1, generation: 1,
+        })) });
+      }
+      if (path === "/stock/" && method === "GET") {
+        return json(route, { epoch: "epoch", watermark: 1, next_cursor: 1, movements: [], has_more: false });
       }
       if (path === "/backups/key/" && method === "GET") {
         if (keySetting.mode === null) return json(route, { code: "no_key", message: "No backup key yet." }, 404);
@@ -131,7 +166,7 @@ function fakeServer() {
         return json(route, { mode: body.mode });
       }
       if (path === "/backups/" && method === "GET") {
-        return json(route, { results: [...backups].reverse().map(wire) });
+        return json(route, { results: [...backups].reverse().filter((backup) => backupOwners.get(backup.id) === authenticatedShop).map(wire) });
       }
       if (path === "/backups/" && method === "POST") {
         const id = `b${++n}`;
@@ -147,6 +182,7 @@ function fakeServer() {
         expect(bytes.length).toBe(meta.size_bytes);
         const stored = { id: blob[1]!, bytes, meta, createdAt: new Date().toISOString() };
         backups.push(stored);
+        backupOwners.set(stored.id, authenticatedShop);
         return json(route, wire(stored));
       }
       if (blob && method === "GET") {
@@ -160,21 +196,14 @@ function fakeServer() {
     });
   }
 
-  return { install, backups, uploads, keySetting };
+  return { useShop(id: string) { sellerId = id; }, install, backups, uploads, keySetting, drafts };
 }
 
 async function signIn(page: Page) {
   await page.goto("/");
   await expect(page.getByTestId("hosted-brand-logo")).toBeVisible();
   await page.getByTestId("hosted-signin").click();
-  // The approval page opens in a new tab; the poll then returns the token.
-}
-
-async function newShop(page: Page) {
-  await page.getByTestId("setup-shop-name").fill("Hosted Test Store");
-  await page.getByTestId("setup-gst-no").check();
-  await page.getByTestId("setup-start").click();
-  await expect(page.getByTestId("pos-scan")).toBeVisible();
+  // OAuth redirects back and lands straight on POS (or restore) using the MyTownCart profile.
 }
 
 async function backUpFromSettings(page: Page) {
@@ -186,12 +215,13 @@ async function backUpFromSettings(page: Page) {
 test("sign in, bill, back up encrypted, reload, and restore automatically in a fresh browser", async ({ browser }) => {
   const server = fakeServer();
 
-  // --- First browser: new shop, no recovery key screen ----------------------
+  // --- First browser: new shop seeded from MyTownCart profile (no setup wizard) ---
   const first = await browser.newContext();
   await server.install(first);
   const page = await first.newPage();
   await signIn(page);
-  await newShop(page);
+  await expect(page.getByTestId("pos-scan")).toBeVisible();
+  await expect(page.getByTestId("setup-shop-name")).toHaveCount(0);
   await expect(page.getByTestId("hosted-key-setup")).toHaveCount(0);
   // MyTownCart now keeps the shop's key.
   expect(server.keySetting.mode).toBe("managed");
@@ -203,7 +233,7 @@ test("sign in, bill, back up encrypted, reload, and restore automatically in a f
   await backUpFromSettings(page);
   expect(server.backups).toHaveLength(1);
   // The backup itself is ciphertext.
-  expect(server.uploads[0]!.includes(Buffer.from("Hosted Test Store"))).toBe(false);
+  expect(server.uploads[0]!.includes(Buffer.from("Test Kirana"))).toBe(false);
   expect(server.uploads[0]!.subarray(0, 5).toString()).toBe("MTCB1");
 
   // A second tab in the same browser works concurrently without overwriting data.
@@ -227,7 +257,7 @@ test("sign in, bill, back up encrypted, reload, and restore automatically in a f
   await signIn(page2);
   await expect(page2.getByTestId("pos-scan")).toBeVisible();
   await page2.goto("/#/settings");
-  await expect(page2.locator("body")).toContainText("Hosted Test Store");
+  await expect(page2.locator("body")).toContainText("Test Kirana");
   await fresh.close();
 });
 
@@ -238,7 +268,7 @@ test("private mode: the seller keeps the key and restores with it", async ({ bro
   await server.install(first);
   const page = await first.newPage();
   await signIn(page);
-  await newShop(page);
+  await expect(page.getByTestId("pos-scan")).toBeVisible();
 
   await page.goto("/#/settings");
   await page.getByTestId("hosted-use-private").click();
@@ -270,7 +300,8 @@ test("private mode: the seller keeps the key and restores with it", async ({ bro
   await page2.getByTestId("hosted-restore").click();
   await expect(page2.getByTestId("pos-scan")).toBeVisible();
   await page2.goto("/#/settings");
-  await expect(page2.locator("body")).toContainText("Hosted Test Store");
+  await expect(page2.locator("body")).toContainText("Test Kirana");
+  await expect(page2.locator("body")).toContainText("12 MG Road, Chennai");
   await expect(page2.getByTestId("hosted-use-managed")).toBeVisible();
   await fresh.close();
 });
@@ -282,4 +313,105 @@ test("demo mode needs no sign-in and keeps nothing", async ({ page }) => {
   await expect(page.getByTestId("pos-scan")).toBeVisible();
   await page.getByRole("button", { name: "Exit demo" }).click();
   await expect(page.getByTestId("hosted-signin")).toBeVisible();
+});
+
+
+test("an item saved offline stays local after reconnect until the owner publishes it", async ({ browser }) => {
+  const server = fakeServer();
+  const context = await browser.newContext();
+  await server.install(context);
+  const page = await context.newPage();
+  await signIn(page);
+  await expect(page.getByTestId("pos-scan")).toBeVisible();
+  await page.goto("/#/categories");
+  await page.getByTestId("category-add-btn").click();
+  await page.getByTestId("category-modal-name").fill("Snacks");
+  await page.getByTestId("category-modal-save").click();
+  await expect(page.getByText("Snacks", { exact: true })).toBeVisible();
+
+  await page.goto("/#/items/new");
+  await expect(page.getByTestId("item-name")).toBeVisible();
+  await context.setOffline(true);
+  await page.getByTestId("item-name").fill("Offline biscuits");
+  await page.getByTestId("item-price").fill("12");
+  const category = page.locator("select").filter({ has: page.locator("option", { hasText: /^Snacks$/ }) }).first();
+  await category.selectOption({ label: "Snacks" });
+  await page.getByTestId("item-save").click();
+  await expect(page.getByText("Offline biscuits")).toBeVisible();
+  expect(server.drafts).toHaveLength(0);
+
+  await context.setOffline(false);
+  // Reconnecting runs a sync, but publishing is never automatic.
+  await page.waitForTimeout(5000);
+  expect(server.drafts).toHaveLength(0);
+  await expect(page.getByTestId("item-status-1")).toHaveText("Local only");
+
+  await page.getByTestId("item-publish-1").click();
+  await expect.poll(() => server.drafts).toEqual([
+    expect.objectContaining({ name: "Offline biscuits", create_hidden: true, is_active: false }),
+  ]);
+  await expect(page.getByTestId("item-status-1")).toContainText(/hidden/i);
+  await context.close();
+});
+
+test("logging out preserves shop data and rejects a different shop", async ({ browser }) => {
+  const server = fakeServer();
+  const context = await browser.newContext();
+  await server.install(context);
+  const page = await context.newPage();
+  await signIn(page);
+  await expect(page.getByTestId("pos-scan")).toBeVisible();
+  await page.goto("/#/categories");
+  await page.getByTestId("category-add-btn").click();
+  await page.getByTestId("category-modal-name").fill("Saved shop category");
+  await page.getByTestId("category-modal-save").click();
+  await expect(page.getByText("Saved shop category")).toBeVisible();
+  await page.goto("/#/settings");
+  await page.getByTestId("hosted-sign-out").click();
+  await expect(page.getByTestId("hosted-signin")).toBeVisible();
+
+  server.useShop("s2");
+  await signIn(page);
+  await expect(page.getByTestId("hosted-other-shop")).toBeVisible();
+  await expect(page.getByTestId("pos-scan")).toHaveCount(0);
+
+  server.useShop("s1");
+  await page.goto("/");
+  await signIn(page);
+  await expect(page.getByTestId("pos-scan")).toBeVisible();
+  await page.goto("/#/categories");
+  await expect(page.getByText("Saved shop category")).toBeVisible();
+  await context.close();
+});
+
+test("an existing local item stays local until the owner publishes it", async ({ browser }) => {
+  const server = fakeServer();
+  const context = await browser.newContext();
+  await server.install(context);
+  const page = await context.newPage();
+  await signIn(page);
+  await expect(page.getByTestId("pos-scan")).toBeVisible();
+  const itemId = await page.evaluate(async (modulePath) => {
+    const { getRepository } = await import(modulePath);
+    const repo = getRepository();
+    await repo.setAppSetting("catalog.connected", "0");
+    const categoryId = await repo.upsertCategory({ name: "Snacks" });
+    const id = await repo.upsertItem({
+      name: "Previously local biscuits", barcode: "123456", categoryId, unitKind: "count",
+      pricePaise: 1200, mrpPaise: 0, taxRateBp: 0, openingStockMilli: 5000, isActive: true,
+    });
+    await repo.setAppSetting("catalog.connected", "1");
+    return id as number;
+  }, "/src/lib/repository.ts");
+  await page.goto("/#/items");
+  await expect(page.getByTestId(`item-status-${itemId}`)).toHaveText("Local only");
+  expect(server.drafts).toHaveLength(0);
+  await context.setOffline(true);
+  await page.getByTestId(`item-publish-${itemId}`).click();
+  await expect(page.getByTestId(`item-status-${itemId}`)).toHaveText("Waiting to publish");
+  expect(server.drafts).toHaveLength(0);
+  await context.setOffline(false);
+  await expect(page.getByTestId(`item-status-${itemId}`)).toContainText(/hidden/i);
+  expect(server.drafts).toEqual([expect.objectContaining({ name: "Previously local biscuits", create_hidden: true, is_active: false })]);
+  await context.close();
 });

@@ -4,8 +4,8 @@ import { t } from "./index";
 
 describe("t() plurals", () => {
   it("uses the singular for exactly one", () => {
-    expect(t("mtc.publish_done", { count: 1 })).toBe("Published 1 item.");
-    expect(t("mtc.publish_done", { count: 3 })).toBe("Published 3 items.");
-    expect(t("mtc.publish_done", { count: 0 })).toBe("Published 0 items.");
+    expect(t("audit.applied", { count: 1 })).toBe("Adjusted 1 item in inventory.");
+    expect(t("audit.applied", { count: 3 })).toBe("Adjusted 3 items in inventory.");
+    expect(t("audit.applied", { count: 0 })).toBe("Adjusted 0 items in inventory.");
   });
 });

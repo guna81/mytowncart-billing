@@ -11,6 +11,7 @@
 import type { UnitKind } from "./quantity";
 
 export interface PublishItemInput {
+  marketplaceExternalId?: string | null;
   id: number;
   name: string;
   barcode: string;
@@ -59,8 +60,8 @@ export interface PublishPlan {
 }
 
 /** Wire external id for a local item. Stable for the life of the item. */
-export function externalIdOf(itemId: number): string {
-  return `itm_${itemId}`;
+export function externalIdOf(itemId: number, marketplaceExternalId?: string | null): string {
+  return marketplaceExternalId ?? `itm_${itemId}`;
 }
 
 /**
@@ -161,7 +162,7 @@ export function planPublish(
     }
     const category = item.marketplaceCategoryId as string;
     ready.push({
-      externalId: externalIdOf(item.id),
+      externalId: externalIdOf(item.id, item.marketplaceExternalId),
       input: item,
       hash: contentHash({
         name: item.name.trim(),

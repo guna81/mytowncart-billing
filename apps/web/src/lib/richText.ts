@@ -53,12 +53,6 @@ export function toWireHtml(text: string): string {
   return looksLikeHtml(text) ? text : plainToHtml(text);
 }
 
-/** What goes into the editor: markup as-is, legacy plain text converted. */
-export function toRichHtml(text: string): string {
-  if (text.trim() === "") return "";
-  return sanitizeRichHtml(looksLikeHtml(text) ? text : plainToHtml(text));
-}
-
 function cleanChildren(source: Node, target: Node, doc: Document): void {
   for (const child of Array.from(source.childNodes)) {
     if (child.nodeType === 3) {
@@ -103,12 +97,6 @@ export function richTextToPlain(html: string): string {
   doc.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
   doc.querySelectorAll("p,div,li,h1,h2,h3,h4,h5,h6,blockquote,tr").forEach((el) => el.append("\n"));
   return (doc.body.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim();
-}
-
-/** The editor reports "" for an empty box instead of `<p><br></p>`. */
-export function normalizeEditorHtml(html: string): string {
-  const clean = sanitizeRichHtml(html);
-  return richTextToPlain(clean) === "" && !/<(img|hr|table)\b/i.test(clean) ? "" : clean;
 }
 
 /** Short, stable fingerprint of a description string (FNV-1a), for sync baselines. */

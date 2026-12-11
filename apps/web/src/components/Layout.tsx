@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 
 import { t, type I18nKey } from "../i18n";
@@ -10,6 +10,7 @@ import { PinLockModal } from "./PinLockModal";
 import { KeyboardShortcutsModal } from "./KeyboardShortcutsModal";
 import { UpdateAvailableButton } from "./UpdateAvailableButton";
 import { Button, Modal } from "./ui";
+import { isMarketplaceSessionExpired, isMarketplaceSignedIn, loadConnection, subscribeToMarketplaceSession } from "../lib/connection";
 import { getRepository } from "../lib/repository";
 import { isOwnerOnlyPath, refreshLoginState, useIsOwner } from "../lib/roles";
 
@@ -181,6 +182,14 @@ const NAV_GROUPS: NavGroup[] = [
 ];
 
 export function Layout({ children }: { children: ReactNode }) {
+  const signedIn = useSyncExternalStore(subscribeToMarketplaceSession, isMarketplaceSignedIn);
+  const sessionExpired = useSyncExternalStore(subscribeToMarketplaceSession, isMarketplaceSessionExpired);
+  const sessionLabel = t(sessionExpired ? "mtc.sidebar_expired" : signedIn ? "mtc.sidebar_signed_in" : "mtc.sidebar_signed_out");
+  const sessionDot = sessionExpired ? "bg-amber-500" : signedIn ? "bg-green-500" : "bg-gray-400";
+  useEffect(() => {
+    void loadConnection().catch(() => {});
+  }, []);
+
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const profile = useAppStore((s) => s.profile);
@@ -434,10 +443,18 @@ export function Layout({ children }: { children: ReactNode }) {
               <UpdateAvailableButton />
               <div className="flex items-center justify-between text-[10px] text-gray-500 font-mono">
                 <span>v{APP_VERSION}</span>
-                <span className="inline-flex items-center gap-1 text-green-600 font-sans font-medium shrink-0">
-                  <span className="h-1.5 w-1.5 rounded-full bg-green-500" />
-                  Online
-                </span>
+                {sessionExpired ? (
+                  <button type="button" onClick={() => navigate("/mytowncart")} data-testid="mtc-session-expired"
+                    className="inline-flex items-center gap-1 font-sans font-medium text-amber-700 hover:underline" role="status">
+                    <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${sessionDot}`} />
+                    {sessionLabel}
+                  </button>
+                ) : (
+                  <span className={`inline-flex items-center gap-1 font-sans font-medium ${signedIn ? "text-green-700" : "text-gray-500"}`} role="status">
+                    <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${sessionDot}`} />
+                    {sessionLabel}
+                  </span>
+                )}
               </div>
             </div>
           ) : (
@@ -468,7 +485,7 @@ export function Layout({ children }: { children: ReactNode }) {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
                 </svg>
               </button>
-              <span className="inline-block h-2 w-2 rounded-full bg-green-500" title="Online" />
+              <span className={`inline-block h-2 w-2 rounded-full ${sessionDot}`} title={sessionLabel} role="status" aria-label={sessionLabel} />
             </div>
           )}
         </div>

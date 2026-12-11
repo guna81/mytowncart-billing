@@ -1,16 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-/**
- * MyTownCart page (roadmap §8.5, work package B2; tabs: Overview / Settings): connect with a device code,
- * map local categories once, review what can be published, then publish the
- * whole catalog. Item states are shown honestly — a hidden item or unapproved
- * store is never presented as "live".
- */
 import { isHosted } from "../lib/hosted/mode";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
 
 import {
-  formatPaise,
   groupMarketplaceCategories,
   suggestCategories,
   suggestCategoryForItem,
@@ -24,22 +16,17 @@ import {
   type MarketplaceProfile,
   type UpsertResult,
 } from "@mytowncart-billing/connector-mytowncart";
-import type { Category, Item, OutboxRow, RemoteItemLink } from "@mytowncart-billing/storage";
+import type { Category, Item } from "@mytowncart-billing/storage";
 import { Modal, PageHeader } from "../components/ui";
-import { t, type I18nKey } from "../i18n";
+import { t } from "../i18n";
 import { assignMarketplaceCategory } from "../lib/categoryAssign";
-import { withReconciliationLock } from "../lib/autoSync";
-import { publishCatalogItems } from "../lib/publishService";
-import { classifyCatalogOverview } from "../lib/catalogOverview";
-import { invalidateRemoteSeen, loadRemoteSeen } from "../lib/remoteSeen";
-import { syncAvailable } from "../lib/syncEngine";
-import { clearConnection, loadConnection, saveConnection } from "../lib/connection";
+import { triggerImmediateSync } from "../lib/autoSync";
+import { bindCatalogShop, clearConnection, loadConnection, saveConnection } from "../lib/connection";
+import { startDesktopOAuthSignIn } from "../lib/desktopOAuth";
 import { getConnector } from "../lib/marketplace";
-import { openReleasePage } from "../lib/tauri";
+import { isInTauri, openReleasePage } from "../lib/tauri";
 import { getRepository } from "../lib/repository";
 import { useAppStore } from "../store/appStore";
-import { Pagination, SyncPanel, usePagination } from "./SyncPanel";
-import { SyncSettingsPanel } from "./SyncSettingsPanel";
 
 type Phase = "boot" | "disconnected" | "connecting" | "connected";
 
@@ -75,30 +62,80 @@ function ConnectPanel({
   setError(message: string | null): void;
 }) {
   const [session, setSession] = useState<{ userCode: string; verificationUrl: string } | null>(null);
+  const [ssoUrl, setSsoUrl] = useState<string | null>(null);
+  const [ssoWaiting, setSsoWaiting] = useState(false);
   const [starting, setStarting] = useState(false);
   const cancelled = useRef(false);
+  const ssoAbort = useRef<AbortController | null>(null);
+  const desktopSso = isInTauri();
 
   // StrictMode mounts, unmounts, then remounts, so reset on mount or the flag stays true.
   useEffect(() => {
     cancelled.current = false;
     return () => {
       cancelled.current = true;
+      ssoAbort.current?.abort();
     };
   }, []);
 
-  const start = async () => {
+  const startSso = async () => {
+    setError(null);
+    setStarting(true);
+    setSsoWaiting(true);
+    setSsoUrl(null);
+    onWaiting();
+    const controller = new AbortController();
+    ssoAbort.current = controller;
+    const isActive = () => !cancelled.current && ssoAbort.current === controller && !controller.signal.aborted;
+    try {
+      const minted = await startDesktopOAuthSignIn({
+        signal: controller.signal,
+        onAuthorizeUrl: (url) => {
+          if (isActive()) setSsoUrl(url);
+        },
+      });
+      if (isActive()) onConnected(minted);
+    } catch (err) {
+      if (!isActive()) return;
+      setStarting(false);
+      setSsoWaiting(false);
+      setSsoUrl(null);
+      onFailed();
+      const code = err instanceof MarketplaceError ? err.code : "";
+      if (code === "access_denied") setError(t("mtc.denied"));
+      else if (code === "expired_token") setError(t("mtc.expired"));
+      else setError(t("mtc.connect_failed", { message: errorText(err) }));
+    } finally {
+      if (ssoAbort.current === controller) ssoAbort.current = null;
+    }
+  };
+
+  const cancelSso = () => {
+    ssoAbort.current?.abort();
+    ssoAbort.current = null;
+    setStarting(false);
+    setSsoWaiting(false);
+    setSsoUrl(null);
+    onFailed();
+  };
+
+  const startDeviceCode = async () => {
     setError(null);
     setStarting(true);
     onWaiting();
     try {
       const connector = getConnector();
-      // The token must be live before me() runs, so persist it the moment it is minted.
       const next = await connector.connect(CLIENT_NAME, [...CONNECT_SCOPES]);
       setSession({ userCode: next.userCode, verificationUrl: next.verificationUrl });
       await next.waitForApproval();
       const minted = connector.takeMintedToken();
       if (!minted) throw new Error("The marketplace did not issue a token.");
-      await saveConnection(minted);
+      if (cancelled.current) return;
+      const me = await connector.me(minted.token);
+      if (cancelled.current) return;
+      await bindCatalogShop(me.sellerId);
+      if (cancelled.current) return;
+      await saveConnection({ ...minted, sellerId: me.sellerId, sellerName: me.sellerName, sellerIsApproved: me.sellerIsApproved });
       if (!cancelled.current) onConnected(minted);
     } catch (err) {
       if (cancelled.current) return;
@@ -116,6 +153,37 @@ function ConnectPanel({
     <section className="rounded border border-gray-200 bg-white p-4" data-testid="mtc-connect">
       <p className="text-sm text-gray-700">{t("mtc.placeholder")}</p>
       <p className="mt-1 text-sm text-gray-500">{t("mtc.connect_intro")}</p>
+
+      {ssoWaiting ? (
+        <div className="mt-4 rounded bg-blue-50 p-3 space-y-2" data-testid="mtc-sso-waiting">
+          <p className="text-sm text-gray-700">{t("mtc.sso_waiting")}</p>
+          <div className="flex flex-wrap items-center gap-3">
+            {ssoUrl ? (
+              <a
+                className="text-sm text-blue-700 underline"
+                data-testid="mtc-sso-reopen"
+                href={ssoUrl}
+                target="_blank"
+                rel="noreferrer"
+                onClick={(e) => {
+                  e.preventDefault();
+                  void openReleasePage(ssoUrl).catch(() => {});
+                }}
+              >
+                {t("mtc.sso_reopen")}
+              </a>
+            ) : null}
+            <button
+              type="button"
+              className={btnSecondary}
+              data-testid="mtc-sso-cancel"
+              onClick={cancelSso}
+            >
+              {t("mtc.sso_cancel")}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {session ? (
         <div className="mt-4 rounded bg-blue-50 p-3" data-testid="mtc-code-panel">
@@ -146,16 +214,39 @@ function ConnectPanel({
         </p>
       ) : null}
 
-      {!session ? (
-        <button
-          type="button"
-          className={`${btnPrimary} mt-3`}
-          data-testid="mtc-connect-start"
-          disabled={starting}
-          onClick={() => void start()}
-        >
-          {t("mtc.connect")}
-        </button>
+      {!session && !ssoWaiting ? (
+        desktopSso ? (
+          <div className="mt-3 flex flex-col items-start gap-2">
+            <button
+              type="button"
+              className={btnPrimary}
+              data-testid="mtc-sso-start"
+              disabled={starting}
+              onClick={() => void startSso()}
+            >
+              {t("mtc.sso_signin")}
+            </button>
+            <button
+              type="button"
+              className="text-sm text-gray-600 underline hover:text-gray-900 disabled:opacity-50"
+              data-testid="mtc-connect-code-fallback"
+              disabled={starting}
+              onClick={() => void startDeviceCode()}
+            >
+              {t("mtc.use_code_instead")}
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className={`${btnPrimary} mt-3`}
+            data-testid="mtc-connect-start"
+            disabled={starting}
+            onClick={() => void startDeviceCode()}
+          >
+            {t("mtc.connect")}
+          </button>
+        )
       ) : null}
     </section>
   );
@@ -179,7 +270,6 @@ function CategoryMapping({
   );
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
-
   // Add category modal state
   const [showAddModal, setShowAddModal] = useState(false);
   const [newCatName, setNewCatName] = useState("");
@@ -238,7 +328,7 @@ function CategoryMapping({
   };
 
   return (
-    <section className="rounded border border-gray-200 bg-white p-4" data-testid="mtc-mapping">
+    <section className="rounded-xl border border-gray-200 bg-white p-4" data-testid="mtc-mapping">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="font-semibold">{t("mtc.mapping")}</h2>
@@ -429,8 +519,8 @@ export function MyTownCartScreen() {
   const sellerIsApproved = useAppStore((s) => s.sellerIsApproved);
   const setSellerIsApproved = useAppStore((s) => s.setSellerIsApproved);
 
+  const [boundShop, setBoundShop] = useState(false);
   const [phase, setPhase] = useState<Phase>("boot");
-  const [tab, setTab] = useState<"overview" | "settings">("overview");
   const [connectError, setConnectError] = useState<string | null>(null);
   const [profile, setProfile] = useState<MarketplaceProfile | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
@@ -442,6 +532,7 @@ export function MyTownCartScreen() {
     const repo = getRepository();
     setCategories(await repo.listCategories());
     setItems(await repo.listItems({ activeOnly: true }));
+    setBoundShop(Boolean(await repo.getAppSetting("catalog.seller")));
   }, []);
 
   const loadRemote = useCallback(async (token: ConnectionToken) => {
@@ -486,6 +577,19 @@ export function MyTownCartScreen() {
     void loadLocal();
   }, [dataVersion, loadLocal]);
 
+  useEffect(() => {
+    function updateOnline() {
+      if (navigator.onLine && phase === "connected") {
+        void loadConnection().then((token) => token && loadRemote(token));
+      }
+    }
+    window.addEventListener("online", updateOnline);
+    return () => {
+      window.removeEventListener("online", updateOnline);
+    };
+  }, [loadRemote, phase]);
+
+
   const onConnected = async (token: ConnectionToken) => {
     setPhase("connected");
     await loadRemote(token);
@@ -494,6 +598,8 @@ export function MyTownCartScreen() {
 
   const disconnect = async () => {
     await clearConnection();
+    setConnectError(null);
+    bumpDataVersion();
     setProfile(null);
     setMarketplace(null);
     setPhase("disconnected");
@@ -508,13 +614,16 @@ export function MyTownCartScreen() {
       <PageHeader title={t("mtc.title")} />
 
       {phase !== "connected" ? (
-        <ConnectPanel
-          error={connectError}
-          setError={setConnectError}
-          onWaiting={() => setPhase("connecting")}
-          onFailed={() => setPhase("disconnected")}
-          onConnected={(token) => void onConnected(token)}
-        />
+        <>
+          {boundShop && <p role="status" className="text-sm">{t("mtc.signin_to_resume")}</p>}
+          <ConnectPanel
+            error={connectError}
+            setError={setConnectError}
+            onWaiting={() => setPhase("connecting")}
+            onFailed={() => setPhase("disconnected")}
+            onConnected={(token) => void onConnected(token)}
+          />
+        </>
       ) : (
         <>
           <section className="rounded border border-gray-200 bg-white p-4" data-testid="mtc-account">
@@ -532,14 +641,16 @@ export function MyTownCartScreen() {
               </div>
               {/* Hosted web app: sign-in is mandatory; sign out lives in Settings. */}
               {isHosted() ? null : (
-                <button
-                  type="button"
-                  className={btnSecondary}
-                  data-testid="mtc-disconnect"
-                  onClick={() => void disconnect()}
-                >
-                  {t("mtc.disconnect")}
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className={btnSecondary}
+                    data-testid="mtc-disconnect"
+                    onClick={() => void disconnect()}
+                  >
+                    {t("mtc.disconnect")}
+                  </button>
+                </div>
               )}
             </div>
             {profileError ? (
@@ -549,161 +660,50 @@ export function MyTownCartScreen() {
             ) : null}
           </section>
 
-          <div className="flex gap-1 border-b border-gray-200" role="tablist">
-            {(
-              [
-                ["overview", "mtc.tab.overview"],
-                ["settings", "mtc.tab.settings"],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={tab === key}
-                data-testid={`mtc-tab-${key}`}
-                className={`-mb-px border-b-2 px-3 py-2 text-sm ${
-                  tab === key
-                    ? "border-blue-600 font-semibold text-blue-700"
-                    : "border-transparent text-gray-600 hover:text-gray-900"
-                }`}
-                onClick={() => setTab(key)}
-              >
-                {t(label)}
-              </button>
-            ))}
-          </div>
-
-          {tab === "overview" ? (
-            <SyncPanel
-              categoryMapping={
-                marketplace === null ? null : (
-                  <CategoryMapping
-                    categories={categories}
-                    marketplace={marketplace}
-                    onSave={() => bumpDataVersion()}
-                  />
-                )
-              }
-              itemStatus={
-                marketplace === null ? null : (
-                  <ReviewTable
-                    items={items}
-                    marketplace={marketplace}
-                    categories={categories}
-                    onChanged={() => bumpDataVersion()}
-                  />
-                )
-              }
-            />
-          ) : null}
-
-          {tab === "settings" ? (
-            <div className="space-y-4">
-              <SyncPanel part="sync" />
-              <SyncSettingsPanel />
-            </div>
-          ) : null}
+          {marketplace !== null && (
+            <>
+              <CategoryMapping categories={categories} marketplace={marketplace}
+                onSave={() => { bumpDataVersion(); triggerImmediateSync(true); }} />
+              <DraftCategories items={items} categories={categories} marketplace={marketplace}
+                onChanged={() => { bumpDataVersion(); triggerImmediateSync(true); }} />
+            </>
+          )}
         </>
       )}
     </div>
   );
 }
 
-/** Separate publish readiness from marketplace reconciliation and visibility. */
-function ReviewTable({ items, marketplace, categories, onChanged }: {
-  items: Item[];
-  marketplace: MarketplaceCategory[];
-  categories: Category[];
+function DraftCategories({ items, categories, marketplace, onChanged }: {
+  items: readonly Item[];
+  categories: readonly Category[];
+  marketplace: readonly MarketplaceCategory[];
   onChanged(): void;
 }) {
-  const dataVersion = useAppStore((s) => s.dataVersion);
-  const isSyncing = useAppStore((s) => s.isSyncing);
-  const approved = useAppStore((s) => s.sellerIsApproved);
-  const [snapshot, setSnapshot] = useState<{ seen: Map<string, RemoteItemLink> | null; pending: OutboxRow[] } | null>(null);
-  const [stockBlocked, setStockBlocked] = useState(0);
-  const [publishing, setPublishing] = useState(false);
-  const [publishNote, setPublishNote] = useState<string[]>([]);
-
-  useEffect(() => {
-    let cancelled = false;
-    const repo = getRepository();
-    setSnapshot(null);
-    void Promise.all([loadRemoteSeen(new Date(), repo), repo.listOutbox("pending"), repo.listOutbox("quarantined"), repo.listStockReconciliations()])
-      .then(([seen, pending, quarantined, intents]) => { if (!cancelled) {
-        setSnapshot({ seen, pending: [...pending, ...quarantined] });
-        setStockBlocked(quarantined.length + intents.filter((intent) => (intent.status === "pending" || intent.status === "needs_review") && !intents.some((child) => child.parentOperationId === intent.operationId && child.status !== "conflict")).length);
-      } })
-      .catch(() => { if (!cancelled) setSnapshot({ seen: null, pending: [] }); });
-    return () => { cancelled = true; };
-  }, [dataVersion]);
-
-  const overview = useMemo(() => classifyCatalogOverview(items, categories, marketplace, snapshot?.seen ?? null, snapshot?.pending ?? []), [items, categories, marketplace, snapshot]);
-  const ready = overview.items.filter((entry) => entry.status === "ready");
-  const blocked = overview.items.filter((entry) => entry.status === "blocked");
-  const readyPage = usePagination(ready);
-  const blockedPage = usePagination(blocked);
-  const groups = useMemo(() => groupMarketplaceCategories(marketplace), [marketplace]);
-  const mappedHints = useMemo(() => {
-    const mapped = new Map(categories.map((c) => [c.id, c.marketplaceCategoryId]));
-    return items.flatMap((i) => {
-      const id = i.categoryId === null ? null : (mapped.get(i.categoryId) ?? null);
-      return id === null ? [] : [{ name: i.name, marketplaceCategoryId: id }];
-    });
-  }, [items, categories]);
-  const choose = async (item: Item, choice: { id: string; name: string }) => {
-    await assignMarketplaceCategory(getRepository(), item, categories, choice);
-    onChanged();
-  };
-  const publish = async () => {
-    setPublishing(true);
-    setPublishNote([]);
-    try {
-      const notes = await withReconciliationLock(async () => {
-        const repo = getRepository();
-        const targets = ready.map((entry) => entry.item);
-        const result = await publishCatalogItems(repo, getConnector(), targets, approved === true);
-        if (result.publishedCount > 0) await invalidateRemoteSeen(repo);
-        const failed = result.outcomes.filter((outcome) => outcome.state === "error");
-        return [t("overview.publish_result", { count: result.publishedCount }), ...result.errors,
-          ...failed.map((outcome) => t("overview.failed_item", { name: targets.find((item) => item.id === outcome.itemId)?.name ?? String(outcome.itemId) })),
-          ...result.blocked.map((entry) => t("overview.failed_item", { name: entry.name }))];
-      });
-      setPublishNote(notes);
-      onChanged();
-    } catch (err) {
-      setPublishNote([errorText(err)]);
-    } finally {
-      setPublishing(false);
-    }
-  };
-
+  const queue = items.filter((item) => item.publishState === "queued" &&
+    !categories.some((category) => category.id === item.categoryId &&
+      (marketplace.some((remote) => category.marketplaceCategoryId
+        ? remote.id === category.marketplaceCategoryId
+        : remote.name.toLowerCase().trim() === category.name.toLowerCase().trim()))));
+  if (!queue.length) return null;
+  const groups = groupMarketplaceCategories(marketplace);
   return (
-    <div className="space-y-4" data-testid="mtc-states">
-      {stockBlocked > 0 && <p role="status" className="rounded border border-amber-400 bg-amber-50 p-3 text-sm text-amber-950" data-testid="overview-stock-blocked">{t("sync.quarantined", { count: stockBlocked })}</p>}
-      <section className="rounded border border-gray-200 bg-white p-4" data-testid="overview-synced">
-        <h2 className="font-semibold">{overview.synced === null ? t("overview.not_checked") : t("overview.synced", { count: overview.synced })}</h2>
-        <p className="mt-1 text-sm text-gray-600">{overview.synced === null ? t("overview.check_sync") : t("overview.synced_hint")}</p>
-        {overview.changed > 0 && <p className="mt-1 text-sm text-amber-800">{t("overview.changed", { count: overview.changed })}</p>}
-      </section>
-      <section className="rounded border border-gray-200 bg-white p-4" data-testid="overview-ready">
-        <h2 className="font-semibold">{t("overview.ready", { count: ready.length })}</h2>
-        <p className="mt-1 text-sm text-gray-600">{t("overview.ready_hint")}</p>
-        {ready.length > 0 && <button type="button" className={`${btnPrimary} mt-2`} disabled={publishing || isSyncing || !syncAvailable()} onClick={() => void publish()}>{publishing ? t("overview.publishing") : t("overview.publish", { count: ready.length })}</button>}
-        {publishNote.length > 0 && <div role="status" className="mt-2 text-sm">{publishNote.map((note, i) => <p key={i}>{note}</p>)}</div>}
-        {ready.length === 0 ? <p className="mt-2 text-sm text-gray-500">{t("overview.none")}</p> : <table className="mt-2 w-full text-sm"><tbody>{readyPage.visible.map(({ item }) => <tr key={item.id} className="border-t border-gray-100" data-testid={`overview-ready-${item.id}`}><td className="py-1 font-medium">{item.name}</td><td className="py-1 text-right">{formatPaise(item.pricePaise)}</td><td className="py-1 pl-4 text-right">{t("mtc.state_stock", { count: Math.trunc(item.stockMilli / 1000) })}</td></tr>)}</tbody></table>}
-        <Pagination {...readyPage} label={t("overview.ready", { count: ready.length })} />
-      </section>
-      <section className="rounded border border-gray-200 bg-white p-4" data-testid="overview-attention">
-        <div className="flex items-center justify-between gap-2"><h2 className="font-semibold">{t("overview.attention", { count: blocked.length })}</h2><Link to="/items" className="text-sm text-blue-700 hover:underline">{t("mtc.manage_items")}</Link></div>
-        {blocked.length === 0 ? <p className="mt-2 text-sm text-gray-500">{t("overview.none")}</p> : <table className="mt-2 w-full text-sm"><tbody>{blockedPage.visible.map((entry) => {
-          if (entry.status !== "blocked") return null;
-          const { item, reason } = entry;
-          return <tr key={item.id} className="border-t border-gray-100" data-testid={`mtc-state-${item.id}`}><td className="py-1 font-medium">{item.name}</td><td className="py-1 pl-4 text-right text-amber-800">{reason.code === "no_category" || reason.code === "no_category_mapping" ? <CategoryPicker itemId={item.id} groups={groups} suggestion={suggestCategoryForItem(item.name, marketplace, mappedHints)} onPick={(choice) => void choose(item, choice)} /> : t(`mtc.blocked.${reason.code}` as I18nKey)} <Link to={`/items/${item.id}/edit`} className="ml-2 text-blue-700 hover:underline">{t("overview.edit")}</Link></td></tr>;
-        })}</tbody></table>}
-        <Pagination {...blockedPage} label={t("overview.attention", { count: blocked.length })} />
-      </section>
-    </div>
+    <section className="rounded border border-gray-200 bg-white p-4">
+      <h2 className="font-semibold">{t("mtc.draft_categories")}</h2>
+      <ul className="mt-2 space-y-3">
+        {queue.map((item) => (
+          <li key={item.id} className="flex flex-wrap items-center justify-between gap-2">
+            <span>{item.name}</span>
+            <CategoryPicker itemId={item.id} groups={groups}
+              suggestion={suggestCategoryForItem(item.name, marketplace, [])}
+              onPick={async (choice) => {
+                await assignMarketplaceCategory(getRepository(), item, categories, choice);
+                onChanged();
+              }} />
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

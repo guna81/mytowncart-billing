@@ -8,6 +8,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { PrintView } from "./print/PrintView";
 import { t } from "./i18n";
 import { checkAndRunAutoBackup } from "./lib/autoBackup";
+import { restoreCatalogConnection } from "./lib/connection";
 import { useAutoSync } from "./lib/autoSync";
 import { DIAGNOSTICS_KEY, setDiagnosticsEnabled } from "./lib/diagnostics";
 import { SHOP_LOGO_KEY } from "./lib/shopLogo";
@@ -72,6 +73,7 @@ export function App() {
         repo.getAppSetting(DIAGNOSTICS_KEY),
         repo.getAppSetting(SHOP_LOGO_KEY),
       ]);
+      await restoreCatalogConnection().catch((err) => console.warn("Could not load MyTownCart connection", err));
       setProfile(p);
       setShopLogo(logo);
       // Pilot diagnostics stay off unless the seller opted in (B4).

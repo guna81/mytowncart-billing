@@ -13,6 +13,12 @@ use crate::repo::RepoResult;
 
 pub const MAX_SETTINGS_JSON: usize = 32 * 1024;
 
+// The catalog uses opaque strings at the repository boundary. SQLite keeps
+// them JSON-encoded like the other application settings.
+fn catalog_identifier(key: &str) -> bool {
+    matches!(key, "catalog.seller" | "catalog.device")
+}
+
 /// Small JSON documents keyed by name (e.g. `backup`, `pilot`).
 pub fn get_setting(conn: &Connection, key: &str) -> RepoResult<Option<String>> {
     conn.query_row(
@@ -20,7 +26,13 @@ pub fn get_setting(conn: &Connection, key: &str) -> RepoResult<Option<String>> {
         rusqlite::params![key],
         |r| r.get(0),
     )
-    .map(Some)
+    .map(|value: String| {
+        if catalog_identifier(key) {
+            Some(serde_json::from_str::<String>(&value).unwrap_or(value))
+        } else {
+            Some(value)
+        }
+    })
     .or_else(|e| match e {
         rusqlite::Error::QueryReturnedNoRows => Ok(None),
         other => Err(other.to_string()),
@@ -39,6 +51,11 @@ pub fn set_setting(conn: &Connection, key: &str, value: Option<String>) -> RepoR
                 .map_err(|e| e.to_string())?;
         }
         Some(json) => {
+            let json = if catalog_identifier(key) {
+                serde_json::to_string(&json).map_err(|err| err.to_string())?
+            } else {
+                json
+            };
             if json.len() > MAX_SETTINGS_JSON {
                 return Err("setting document is too large".to_string());
             }
@@ -353,7 +370,7 @@ pub fn apply_stock_pull(
         return Err("stock pull cursor changed; retry sync".to_string());
     }
     if let Some(epoch) = get_setting(&tx,"sync.stock_epoch")? {
-        let missing: bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM items i WHERE i.remote_product_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM stock_protocol_states s WHERE (s.external_id=i.remote_product_id OR s.external_id=('itm_'||i.id)) AND json_extract(s.state_json,'$.epoch')=?1))",[&epoch],|r|r.get(0)).map_err(|e|e.to_string())?;
+        let missing: bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM items i WHERE i.remote_product_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM stock_protocol_states s WHERE (s.external_id=COALESCE(i.marketplace_external_id, 'itm_'||i.id) OR (i.marketplace_external_id IS NULL AND s.external_id=i.remote_product_id)) AND json_extract(s.state_json,'$.epoch')=?1))",[&epoch],|r|r.get(0)).map_err(|e|e.to_string())?;
         if missing { return Err("new linked item requires stock baseline before feed application".into()); }
         if moves.iter().any(|m|m.epoch.as_deref()!=Some(epoch.as_str()) || m.sequence.is_none()) { return Err("stock feed epoch mismatch or sequence missing".into()); }
     }
@@ -376,7 +393,11 @@ pub fn apply_stock_pull(
         }
         let item_id: Option<i64> = tx
             .query_row(
-                "SELECT id FROM items WHERE remote_product_id = ?1 OR ('itm_' || id) = ?1",
+                "SELECT id FROM items
+                 WHERE (remote_product_id IS NOT NULL OR NOT EXISTS(
+                     SELECT 1 FROM app_settings WHERE key='catalog.connected'
+                 )) AND (COALESCE(marketplace_external_id, 'itm_' || id) = ?1
+                     OR (marketplace_external_id IS NULL AND remote_product_id = ?1))",
                 rusqlite::params![mv.external_id],
                 |r| r.get(0),
             )
@@ -451,7 +472,7 @@ pub fn record_remote_catalog(conn: &Connection, items: &[RemoteItemPayload]) -> 
         };
         let n = tx
             .execute(
-                "UPDATE items SET remote_hash = ?2 WHERE remote_product_id = ?1 OR ('itm_' || id) = ?1",
+                "UPDATE items SET remote_hash = ?2 WHERE COALESCE(marketplace_external_id, 'itm_' || id) = ?1 OR (marketplace_external_id IS NULL AND remote_product_id = ?1)",
                 rusqlite::params![item.external_id, hash],
             )
             .map_err(|e| e.to_string())?;
@@ -475,9 +496,9 @@ mod pull_tests {
             CREATE TABLE app_settings (key TEXT PRIMARY KEY,value TEXT);
             CREATE TABLE stock_reconciliations (external_id TEXT, status TEXT);
             CREATE TABLE stock_protocol_states (external_id TEXT PRIMARY KEY,state_json TEXT);
-            CREATE TABLE items (id INTEGER PRIMARY KEY, remote_product_id TEXT, stock_milli INTEGER);
+            CREATE TABLE items (id INTEGER PRIMARY KEY, marketplace_external_id TEXT, remote_product_id TEXT, stock_milli INTEGER);
             CREATE TABLE stock_movements (item_id INTEGER, delta_milli INTEGER, reason TEXT, ref_type TEXT, ref_id TEXT, created_at TEXT);
-            INSERT INTO items VALUES (1, NULL, 2000);").unwrap();
+            INSERT INTO items (id, stock_milli) VALUES (1, 2000);").unwrap();
         let barrier = Arc::new(Barrier::new(2));
         let handles: Vec<_> = (0..2).map(|_| {
             let path = path.clone();

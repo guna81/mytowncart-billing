@@ -5,6 +5,10 @@ import {
   clearConnection,
   currentToken,
   loadConnection,
+  isMarketplaceSessionExpired,
+  isMarketplaceSignedIn,
+  markMarketplaceSessionExpired,
+  subscribeToMarketplaceSession,
   saveConnection,
 } from "./connection";
 
@@ -23,6 +27,7 @@ describe("connection caching", () => {
     // Simulate Tauri environment
     globalThis.window = {
       __TAURI_INTERNALS__: {},
+      dispatchEvent: () => true,
     } as unknown as Window & typeof globalThis;
   });
 
@@ -84,6 +89,8 @@ describe("connection caching", () => {
       scopes: ["pos"],
     };
 
+    const states: boolean[] = [];
+    const unsubscribe = subscribeToMarketplaceSession(() => states.push(isMarketplaceSignedIn()));
     await saveConnection(newToken);
     expect(currentToken()).toBe("minted-token-456");
 
@@ -97,5 +104,38 @@ describe("connection caching", () => {
     expect(currentToken()).toBeNull();
     const afterClear = await loadConnection();
     expect(afterClear).toBeNull();
+    expect(states).toEqual([true, false]);
+    unsubscribe();
   });
+
+  it("flags an expired session until a new token is saved, keeping the shop signed in", async () => {
+    mockInvoke.mockResolvedValue(undefined);
+    const base = { sellerName: "Shop", sellerIsApproved: true, scopes: ["catalog"] };
+    markMarketplaceSessionExpired();
+    expect(isMarketplaceSessionExpired()).toBe(false);
+    await saveConnection({ ...base, token: "old-token" });
+    const seen: boolean[] = [];
+    const unsubscribe = subscribeToMarketplaceSession(() => seen.push(isMarketplaceSessionExpired()));
+    markMarketplaceSessionExpired();
+    markMarketplaceSessionExpired();
+    expect(isMarketplaceSessionExpired()).toBe(true);
+    expect(isMarketplaceSignedIn()).toBe(true);
+    await saveConnection({ ...base, token: "new-token" });
+    expect(isMarketplaceSessionExpired()).toBe(false);
+    expect(seen).toEqual([true, false]);
+    unsubscribe();
+  });
+
+  it("does not restore a session when an OAuth refresh completes after logout", async () => {
+    mockInvoke.mockResolvedValue(undefined);
+    const token = { token: "old-token", sellerName: "Shop", sellerIsApproved: true, scopes: [] };
+    await saveConnection(token);
+    await clearConnection();
+    mockInvoke.mockClear();
+    mockInvoke.mockResolvedValueOnce(null);
+    await expect(saveConnection({ ...token, token: "refreshed-token" }, token.token)).resolves.toBe(false);
+    expect(currentToken()).toBeNull();
+    expect(mockInvoke).not.toHaveBeenCalledWith("keychain_set", expect.anything());
+  });
+
 });

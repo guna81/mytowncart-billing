@@ -21,6 +21,7 @@ import {
   loadConnection,
 } from "../../lib/connection";
 import { setRepository } from "../../lib/repository";
+import { getConnector } from "../../lib/marketplace";
 import {
   downloadAndOpen,
   listWebBackups,
@@ -44,13 +45,16 @@ import { subscribeTabEvents } from "../../lib/hosted/tabSync";
 import { LegalLinks } from "./LegalLinks";
 import { RecoveryKeyConfirm } from "./RecoveryKeyConfirm";
 
-const card = "bg-white rounded-lg shadow p-8 w-full max-w-md space-y-4";
+const card =
+  "bg-white rounded-2xl shadow-xl shadow-slate-900/[0.06] ring-1 ring-slate-200/80 p-7 sm:p-9 w-full max-w-[440px] space-y-5";
 const btnPrimary =
-  "w-full rounded bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:bg-blue-300";
+  "w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#1D4ED8] px-4 py-3 text-sm font-semibold text-white shadow-sm shadow-blue-700/20 hover:bg-[#1E40AF] active:scale-[0.99] transition cursor-pointer disabled:bg-blue-300 disabled:shadow-none disabled:cursor-not-allowed";
 const btnSecondary =
-  "w-full rounded border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50";
+  "w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 active:scale-[0.99] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";
 const inputCls =
-  "mt-1 w-full rounded border border-gray-300 px-3 py-2 font-mono text-sm focus:border-blue-500 focus:outline-none";
+  "mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1D4ED8] focus:ring-2 focus:ring-blue-500/20 focus:outline-none transition";
+const errorBox =
+  "flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-700";
 
 type Phase =
   | { kind: "checking" }
@@ -72,13 +76,34 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+function Spinner({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg className={`${className} animate-spin`} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3.5" />
+      <path className="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
+    </svg>
+  );
+}
+
+function AlertIcon() {
+  return (
+    <svg className="h-4 w-4 shrink-0 mt-0.5 text-red-600" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+      <path
+        fillRule="evenodd"
+        d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-8-5a.75.75 0 01.75.75v4.5a.75.75 0 01-1.5 0v-4.5A.75.75 0 0110 5zm0 10a1 1 0 100-2 1 1 0 000 2z"
+        clipRule="evenodd"
+      />
+    </svg>
+  );
+}
+
 function Screen({ children }: { children: ReactNode }) {
   return (
-    <main className="min-h-screen bg-gray-100 flex flex-col items-center justify-start pt-12 pb-12 px-4 gap-6">
+    <main className="min-h-screen bg-slate-50 bg-[radial-gradient(65%_45%_at_50%_0%,rgba(29,78,216,0.08),transparent)] flex flex-col items-center justify-center py-12 px-4 gap-7">
       <img
         src={`${import.meta.env.BASE_URL}brand/logo-full.svg`}
         alt="MyTownCart Billing"
-        className="h-11 w-auto"
+        className="h-10 w-auto"
         data-testid="hosted-brand-logo"
       />
       <div className={card}>{children}</div>
@@ -88,27 +113,37 @@ function Screen({ children }: { children: ReactNode }) {
 
 function DownloadLink() {
   return (
-    <div className="border-t border-gray-200 pt-4 text-sm text-gray-600">
-      <p>{t("hosted.download_hint")}</p>
-      <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
-        <a
-          href={DESKTOP_DOWNLOAD_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-block font-medium text-blue-700 underline"
-          data-testid="hosted-download-desktop"
-        >
-          {t("hosted.download_desktop")}
-        </a>
-        <a
-          href={BILLING_LANDING_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-block font-medium text-blue-700 underline"
-          data-testid="hosted-see-features"
-        >
-          {t("hosted.see_features")}
-        </a>
+    <div className="rounded-xl border border-slate-200/80 bg-slate-50/90 p-4 text-sm text-slate-600">
+      <div className="flex items-start gap-3">
+        <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-slate-600 ring-1 ring-slate-200/80">
+          <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="2" y="3" width="20" height="14" rx="2" />
+            <path d="M8 21h8M12 17v4" />
+          </svg>
+        </span>
+        <div className="min-w-0">
+          <p className="text-xs leading-relaxed text-slate-600">{t("hosted.download_hint")}</p>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+            <a
+              href={DESKTOP_DOWNLOAD_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-semibold text-[#1D4ED8] hover:text-[#1E40AF] underline underline-offset-2 decoration-blue-200 hover:decoration-[#1D4ED8] transition-colors"
+              data-testid="hosted-download-desktop"
+            >
+              {t("hosted.download_desktop")}
+            </a>
+            <a
+              href={BILLING_LANDING_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-medium text-slate-600 hover:text-slate-900 underline underline-offset-2 decoration-slate-300 hover:decoration-slate-500 transition-colors"
+              data-testid="hosted-see-features"
+            >
+              {t("hosted.see_features")}
+            </a>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -171,7 +206,8 @@ export function HostedGate({ children }: { children: ReactNode }) {
       }
     }
 
-    if (!(await loadConnection({ force: true }))) {
+    const conn = await loadConnection({ force: true });
+    if (!conn) {
       if (!isStale()) setPhase({ kind: "signin" });
       return;
     }
@@ -198,8 +234,14 @@ export function HostedGate({ children }: { children: ReactNode }) {
               return;
             }
           }
-          setPhase({ kind: "restore", backups, mode: server?.mode ?? null, serverKey: server?.key ?? null });
-          return;
+          // Only prompt for a recovery key when the seller opted into private
+          // mode (or a managed auto-restore failed). If no key was ever
+          // escrowed on the server, continue cleanly with their MyTownCart
+          // profile instead of trapping them on a key they never saw.
+          if (server !== null) {
+            setPhase({ kind: "restore", backups, mode: server.mode, serverKey: server.key });
+            return;
+          }
         }
       } catch (err) {
         if (isStale()) return;
@@ -226,6 +268,38 @@ export function HostedGate({ children }: { children: ReactNode }) {
       return;
     }
     if (isStale()) return;
+    // Hosted sign-in already knows the seller's shop profile from MyTownCart;
+    // seed it directly so sellers land straight on the POS screen instead of
+    // re-entering their shop name in the desktop SetupWizard.
+    if (!(await persisted.repo.getShopProfile())) {
+      let name = conn.sellerName.trim();
+      let phone = "";
+      let address = "";
+      try {
+        const me = await getConnector().me();
+        if (isStale()) return;
+        if (me.sellerName.trim()) name = me.sellerName.trim();
+        if (me.sellerPhone) phone = me.sellerPhone.trim();
+        if (me.sellerAddress) address = me.sellerAddress.trim();
+      } catch {
+        // Fall back to the signed-in seller name if /me/ is temporarily unreachable.
+      }
+      if (name) {
+        await persisted.repo.saveShopProfile({
+          name,
+          gstEnabled: false,
+          pricesIncludeTax: false,
+          invoicePrefix: "INV-",
+          address,
+          phone,
+          gstin: "",
+          receiptFooter: "",
+          lowStockThresholdMilli: 5000,
+        });
+
+      }
+    }
+    if (isStale()) return;
     if (!stopSchedulerRef.current) {
       stopSchedulerRef.current = await startCloudBackupScheduler(persisted, () => void clearConnection());
     }
@@ -246,7 +320,7 @@ export function HostedGate({ children }: { children: ReactNode }) {
       } else if (msg.type === "signed_in" && phaseRef.current.kind === "signin") {
         void boot();
       } else if (msg.type === "token_refreshed") {
-        void loadConnection({ force: true });
+        void loadConnection({ force: true, sameShop: true });
       }
     });
     window.addEventListener(HOSTED_SIGNED_OUT_EVENT, onSignedOut);
@@ -260,17 +334,28 @@ export function HostedGate({ children }: { children: ReactNode }) {
 
   switch (phase.kind) {
     case "checking":
-      return <main className="p-8 text-gray-600">{t("common.loading")}</main>;
+      return (
+        <main className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3 p-8 text-sm text-slate-600">
+          <Spinner className="h-6 w-6 text-[#1D4ED8]" />
+          <span>{t("common.loading")}</span>
+        </main>
+      );
     case "restoring":
       return (
         <Screen>
-          <p className="text-sm text-gray-700" data-testid="hosted-auto-restoring">{t("hosted.restoring_auto")}</p>
+          <div className="flex items-center gap-3 text-sm text-slate-700" data-testid="hosted-auto-restoring">
+            <Spinner className="h-5 w-5 shrink-0 text-[#1D4ED8]" />
+            <span>{t("hosted.restoring_auto")}</span>
+          </div>
         </Screen>
       );
     case "storage_failed":
       return (
         <Screen>
-          <p className="text-sm text-red-700" data-testid="hosted-storage-failed">{t("hosted.storage_failed")}</p>
+          <div className={errorBox} data-testid="hosted-storage-failed">
+            <AlertIcon />
+            <p>{t("hosted.storage_failed")}</p>
+          </div>
         </Screen>
       );
     case "signin":
@@ -286,7 +371,10 @@ export function HostedGate({ children }: { children: ReactNode }) {
     case "other_shop":
       return (
         <Screen>
-          <p className="text-sm text-red-700" data-testid="hosted-other-shop">{t("hosted.other_shop")}</p>
+          <div className={errorBox} data-testid="hosted-other-shop">
+            <AlertIcon />
+            <p>{t("hosted.other_shop")}</p>
+          </div>
           <button type="button" className={btnSecondary} onClick={() => setPhase({ kind: "signin" })}>
             {t("hosted.retry")}
           </button>
@@ -295,7 +383,10 @@ export function HostedGate({ children }: { children: ReactNode }) {
     case "backups_failed":
       return (
         <Screen>
-          <p className="text-sm text-red-700">{t("hosted.backups_failed", { message: phase.message })}</p>
+          <div className={errorBox}>
+            <AlertIcon />
+            <p>{t("hosted.backups_failed", { message: phase.message })}</p>
+          </div>
           <button type="button" className={btnPrimary} onClick={() => void boot()}>
             {t("hosted.retry")}
           </button>
@@ -378,19 +469,183 @@ function SignIn(props: {
   };
 
   return (
-    <Screen>
-      <h1 className="text-xl font-bold">{t("hosted.signin_title")}</h1>
-      <p className="text-sm text-gray-600">{t("hosted.signin_intro")}</p>
-      {error ? <p className="text-sm text-red-700" data-testid="hosted-signin-error">{error}</p> : null}
-      <button type="button" className={btnPrimary} disabled={busy} onClick={() => void signIn()} data-testid="hosted-signin">
-        {t("hosted.signin_button")}
-      </button>
-      <button type="button" className={btnSecondary} disabled={busy} onClick={props.onDemo} data-testid="hosted-demo">
-        {t("hosted.demo_button")}
-      </button>
-      <DownloadLink />
-      <LegalLinks note />
-    </Screen>
+    <main className="min-h-screen grid lg:grid-cols-12 bg-slate-50">
+      {/* Brand showcase panel (desktop) */}
+      <aside className="hidden lg:flex lg:col-span-6 xl:col-span-7 relative overflow-hidden bg-gradient-to-br from-[#0F172A] via-[#172554] to-[#1D4ED8] text-white p-12 xl:p-16 flex-col justify-between">
+        {/* Soft brand glow accents */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 -right-24 h-96 w-96 rounded-full bg-[#34D399]/15 blur-3xl"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-32 -left-24 h-96 w-96 rounded-full bg-sky-400/15 blur-3xl"
+        />
+
+        <div className="relative z-10">
+          <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3.5 py-1 text-xs font-semibold tracking-wide text-emerald-200 backdrop-blur-sm">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#34D399]" />
+            {t("hosted.signin_hero_badge")}
+          </span>
+        </div>
+
+        <div className="relative z-10 max-w-xl space-y-8 my-auto py-8">
+          <div className="space-y-4">
+            <h2 className="text-3xl xl:text-4xl font-bold tracking-tight leading-[1.15] text-white">
+              {t("hosted.signin_hero_title")}
+            </h2>
+            <p className="text-base leading-relaxed text-blue-100/85">
+              {t("hosted.signin_hero_subtitle")}
+            </p>
+          </div>
+
+          <ul className="space-y-4">
+            <li className="flex items-start gap-3.5">
+              <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 ring-1 ring-white/15 text-[#34D399]">
+                <svg className="h-4.5 w-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" />
+                  <path d="M8 7h8M8 11h8M8 15h5" />
+                </svg>
+              </span>
+              <div>
+                <p className="text-sm font-semibold text-white">{t("hosted.signin_feat_pos_title")}</p>
+                <p className="mt-0.5 text-sm text-blue-100/75">{t("hosted.signin_feat_pos_desc")}</p>
+              </div>
+            </li>
+            <li className="flex items-start gap-3.5">
+              <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 ring-1 ring-white/15 text-[#34D399]">
+                <svg className="h-4.5 w-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  <path d="m9 12 2 2 4-4" />
+                </svg>
+              </span>
+              <div>
+                <p className="text-sm font-semibold text-white">{t("hosted.signin_feat_backup_title")}</p>
+                <p className="mt-0.5 text-sm text-blue-100/75">{t("hosted.signin_feat_backup_desc")}</p>
+              </div>
+            </li>
+            <li className="flex items-start gap-3.5">
+              <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 ring-1 ring-white/15 text-[#34D399]">
+                <svg className="h-4.5 w-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                  <path d="M3 3v5h5" />
+                  <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                  <path d="M16 16h5v5" />
+                </svg>
+              </span>
+              <div>
+                <p className="text-sm font-semibold text-white">{t("hosted.signin_feat_sync_title")}</p>
+                <p className="mt-0.5 text-sm text-blue-100/75">{t("hosted.signin_feat_sync_desc")}</p>
+              </div>
+            </li>
+          </ul>
+        </div>
+
+        <div className="relative z-10 flex items-center gap-2 text-xs text-blue-200/70">
+          <svg className="h-3.5 w-3.5 text-[#34D399]" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+            <path
+              fillRule="evenodd"
+              d="M10 1a4.5 4.5 0 00-4.5 4.5V9H5a2 2 0 00-2 2v6a2 2 0 002 2h10a2 2 0 002-2v-6a2 2 0 00-2-2h-.5V5.5A4.5 4.5 0 0010 1zm3 8V5.5a3 3 0 10-6 0V9h6z"
+              clipRule="evenodd"
+            />
+          </svg>
+          <span>{t("hosted.signin_trust")}</span>
+        </div>
+      </aside>
+
+      {/* Sign-in column */}
+      <section className="col-span-12 lg:col-span-6 xl:col-span-5 flex flex-col items-center justify-center px-5 py-10 sm:px-8 bg-[radial-gradient(65%_40%_at_50%_0%,rgba(29,78,216,0.07),transparent)] lg:bg-none">
+        <div className="w-full max-w-[440px] space-y-6">
+          <div className="bg-white rounded-2xl shadow-xl shadow-slate-900/[0.06] ring-1 ring-slate-200/80 p-7 sm:p-9">
+            <div className="mb-7">
+              <img
+                src={`${import.meta.env.BASE_URL}brand/logo-full.svg`}
+                alt="MyTownCart Billing"
+                className="h-10 w-auto"
+                data-testid="hosted-brand-logo"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900">{t("hosted.signin_title")}</h1>
+              <p className="text-sm leading-relaxed text-slate-600">{t("hosted.signin_intro")}</p>
+            </div>
+
+            {error ? (
+              <div className={`${errorBox} mt-5`} data-testid="hosted-signin-error">
+                <AlertIcon />
+                <p>{error}</p>
+              </div>
+            ) : null}
+
+            <div className="mt-6 space-y-3">
+              <button
+                type="button"
+                className={btnPrimary}
+                disabled={busy}
+                onClick={() => void signIn()}
+                data-testid="hosted-signin"
+              >
+                {busy ? (
+                  <>
+                    <Spinner className="h-4 w-4 text-white" />
+                    <span>{t("hosted.signin_signing_in")}</span>
+                  </>
+                ) : (
+                  <>
+                    <span>{t("hosted.signin_button")}</span>
+                    <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                      <path
+                        fillRule="evenodd"
+                        d="M3 10a.75.75 0 01.75-.75h10.638L10.23 5.29a.75.75 0 111.04-1.08l5.5 5.25a.75.75 0 010 1.08l-5.5 5.25a.75.75 0 11-1.04-1.08l4.158-3.96H3.75A.75.75 0 013 10z"
+                        clipRule="evenodd"
+                      />
+                    </svg>
+                  </>
+                )}
+              </button>
+
+              <div className="relative flex items-center py-1">
+                <div className="flex-grow border-t border-slate-200" />
+                <span className="mx-3 shrink-0 text-xs font-medium uppercase tracking-wider text-slate-400">
+                  {t("hosted.signin_or")}
+                </span>
+                <div className="flex-grow border-t border-slate-200" />
+              </div>
+
+              <button
+                type="button"
+                className={btnSecondary}
+                disabled={busy}
+                onClick={props.onDemo}
+                data-testid="hosted-demo"
+              >
+                {t("hosted.demo_button")}
+              </button>
+            </div>
+
+            <div className="mt-5 flex items-center justify-center gap-1.5 text-xs text-slate-500 lg:hidden">
+              <svg className="h-3.5 w-3.5 text-emerald-600" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                <path
+                  fillRule="evenodd"
+                  d="M10 1a4.5 4.5 0 00-4.5 4.5V9H5a2 2 0 00-2 2v6a2 2 0 002 2h10a2 2 0 002-2v-6a2 2 0 00-2-2h-.5V5.5A4.5 4.5 0 0010 1zm3 8V5.5a3 3 0 10-6 0V9h6z"
+                  clipRule="evenodd"
+                />
+              </svg>
+              <span>{t("hosted.signin_trust")}</span>
+            </div>
+
+            <div className="mt-6">
+              <DownloadLink />
+            </div>
+          </div>
+
+          <div className="px-2">
+            <LegalLinks note centered />
+          </div>
+        </div>
+      </section>
+    </main>
   );
 }
 
@@ -443,14 +698,14 @@ function Restore(props: {
 
   return (
     <Screen>
-      <h1 className="text-xl font-bold">{t("hosted.restore_title")}</h1>
-      <p className="text-sm text-gray-600">
+      <h1 className="text-xl font-bold tracking-tight text-slate-900">{t("hosted.restore_title")}</h1>
+      <p className="text-sm leading-relaxed text-slate-600">
         {props.serverKey ? t("hosted.restore_auto_failed") : t("hosted.restore_intro")}
       </p>
       <label className="block">
-        <span className="text-sm font-medium">{t("hosted.restore_pick")}</span>
+        <span className="text-sm font-medium text-slate-700">{t("hosted.restore_pick")}</span>
         <select
-          className="mt-1 w-full rounded border border-gray-300 px-3 py-2 text-sm"
+          className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#1D4ED8] focus:ring-2 focus:ring-blue-500/20 focus:outline-none transition"
           value={selected}
           onChange={(e) => setSelected(e.target.value)}
           data-testid="hosted-restore-pick"
@@ -463,7 +718,7 @@ function Restore(props: {
         </select>
       </label>
       <label className="block">
-        <span className="text-sm font-medium">
+        <span className="text-sm font-medium text-slate-700">
           {props.serverKey ? t("hosted.restore_key_optional") : t("hosted.restore_key")}
         </span>
         <input
@@ -476,13 +731,27 @@ function Restore(props: {
           data-testid="hosted-restore-key"
         />
       </label>
-      {error ? <p className="text-sm text-red-700" data-testid="hosted-restore-error">{error}</p> : null}
-      <button type="button" className={btnPrimary} disabled={busy || !selected} onClick={() => void restore()} data-testid="hosted-restore">
-        {busy ? t("hosted.restoring") : t("hosted.restore_button")}
-      </button>
-      <button type="button" className={btnSecondary} disabled={busy} onClick={startFresh} data-testid="hosted-start-fresh">
-        {t("hosted.start_fresh")}
-      </button>
+      {error ? (
+        <div className={errorBox} data-testid="hosted-restore-error">
+          <AlertIcon />
+          <p>{error}</p>
+        </div>
+      ) : null}
+      <div className="space-y-2.5 pt-1">
+        <button type="button" className={btnPrimary} disabled={busy || !selected} onClick={() => void restore()} data-testid="hosted-restore">
+          {busy ? (
+            <>
+              <Spinner className="h-4 w-4 text-white" />
+              <span>{t("hosted.restoring")}</span>
+            </>
+          ) : (
+            t("hosted.restore_button")
+          )}
+        </button>
+        <button type="button" className={btnSecondary} disabled={busy} onClick={startFresh} data-testid="hosted-start-fresh">
+          {t("hosted.start_fresh")}
+        </button>
+      </div>
     </Screen>
   );
 }

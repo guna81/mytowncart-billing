@@ -4,11 +4,9 @@ import { describe, expect, it } from "vitest";
 import {
   descriptionFingerprint,
   looksLikeHtml,
-  normalizeEditorHtml,
   plainToHtml,
   richTextToPlain,
   sanitizeRichHtml,
-  toRichHtml,
   toWireHtml,
 } from "./richText";
 
@@ -42,14 +40,8 @@ describe("richText", () => {
     expect(sanitizeRichHtml(html)).toBe(html);
   });
 
-  it("converts legacy text for the editor and reads plain text back", () => {
-    expect(toRichHtml("A\nB")).toBe("<p>A<br>B</p>");
+  it("reads plain text back from markup", () => {
     expect(richTextToPlain("<p>A<br>B</p><ul><li>C</li></ul>")).toBe("A\nB\nC");
-  });
-
-  it("reports an emptied editor as an empty string", () => {
-    expect(normalizeEditorHtml("<p><br></p>")).toBe("");
-    expect(normalizeEditorHtml("<p>Text</p>")).toBe("<p>Text</p>");
   });
 
   it("fingerprints equal text equally", () => {

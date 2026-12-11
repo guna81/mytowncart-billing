@@ -66,6 +66,30 @@ export function lanServerStop(): Promise<LanServerStatus> {
   return invokeCmd<LanServerStatus>("lan_server_stop");
 }
 
+export interface OAuthLoopbackStart {
+  sessionId: string;
+  redirectUri: string;
+}
+
+export interface OAuthLoopbackCallback {
+  code: string | null;
+  state: string | null;
+  error: string | null;
+  errorDescription: string | null;
+}
+
+export function oauthLoopbackStart(): Promise<OAuthLoopbackStart> {
+  return invokeCmd<OAuthLoopbackStart>("oauth_loopback_start");
+}
+
+export function oauthLoopbackWait(sessionId: string): Promise<OAuthLoopbackCallback> {
+  return invokeCmd<OAuthLoopbackCallback>("oauth_loopback_wait", { sessionId });
+}
+
+export function oauthLoopbackCancel(sessionId: string): Promise<void> {
+  return invokeCmd<void>("oauth_loopback_cancel", { sessionId });
+}
+
 import { DOWNLOAD_PAGE_URL } from "./updateCheck";
 export { DOWNLOAD_PAGE_URL };
 

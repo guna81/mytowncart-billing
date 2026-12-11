@@ -38,7 +38,7 @@ export function getRepository(): BillingRepository {
     } else if (isLanServer()) {
       repo = new HttpRepository(window.location.origin);
     } else {
-      repo = new MemoryRepository();
+      repo = new MemoryRepository(true);
     }
   }
   return repo!;

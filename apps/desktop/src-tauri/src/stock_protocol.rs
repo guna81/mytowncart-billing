@@ -51,7 +51,7 @@ pub struct RecoveryInput { #[serde(flatten)] pub input: ReconciliationInput, pub
 pub fn unresolved(conn: &Connection, external: Option<&str>) -> RepoResult<bool> {
     conn.query_row("SELECT EXISTS(SELECT 1 FROM stock_reconciliations WHERE status='pending' AND (?1 IS NULL OR external_id=?1))",[external],|r|r.get(0)).map_err(|e|e.to_string())
 }
-fn valid(state: &StockProtocolState) -> RepoResult<()> {
+pub(crate) fn valid(state: &StockProtocolState) -> RepoResult<()> {
     if state.external_id.is_empty() || state.epoch.is_empty() || state.variant_id.is_empty() || state.sequence < 0 || state.revision < 0 || state.generation < 0 || state.stock_units < 0 || state.stock_units.checked_mul(1000).is_none() { return Err("invalid stock protocol state".into()); }
     Ok(())
 }
@@ -80,7 +80,7 @@ pub fn activate(conn: &Connection, epoch: &str) -> RepoResult<()> {
     let tx=rusqlite::Transaction::new_unchecked(conn,TransactionBehavior::Immediate).map_err(|e|e.to_string())?;
     let pending=unresolved(&tx,None)?;
     if pending { return Err("recover pending stock reconciliation before activation".into()); }
-    let missing: bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM items i WHERE i.remote_product_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM stock_protocol_states s WHERE (s.external_id=i.remote_product_id OR s.external_id=('itm_'||i.id)) AND json_extract(s.state_json,'$.epoch')=?1))",[epoch],|r|r.get(0)).map_err(|e|e.to_string())?;
+    let missing: bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM items i WHERE i.remote_product_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM stock_protocol_states s WHERE (s.external_id=COALESCE(i.marketplace_external_id, 'itm_'||i.id) OR (i.marketplace_external_id IS NULL AND s.external_id=i.remote_product_id)) AND json_extract(s.state_json,'$.epoch')=?1))",[epoch],|r|r.get(0)).map_err(|e|e.to_string())?;
     if missing { return Err("all linked items require a reconciled stock baseline".into()); }
     let previous=crate::sync::get_setting(&tx,"sync.stock_epoch")?;
     if previous.as_deref()!=Some(epoch) {
@@ -101,7 +101,7 @@ pub fn begin(conn: &Connection, input: ReconciliationInput) -> RepoResult<Reconc
         if original != input { return Err("reconciliation operation key reused with changed payload".into()); }
         return serde_json::from_str(&intent).map_err(|e|e.to_string());
     }
-    let stock: i64 = tx.query_row("SELECT stock_milli FROM items WHERE id=?1 AND (remote_product_id=?2 OR ('itm_'||id)=?2)", params![input.item_id,input.state.external_id], |r|r.get(0)).map_err(|e|format!("stock identity changed: {e}"))?;
+    let stock: i64 = tx.query_row("SELECT stock_milli FROM items WHERE id=?1 AND (COALESCE(marketplace_external_id, 'itm_'||id)=?2 OR (marketplace_external_id IS NULL AND remote_product_id=?2))", params![input.item_id,input.state.external_id], |r|r.get(0)).map_err(|e|format!("stock identity changed: {e}"))?;
     if stock != input.expected_local_stock_milli { return Err("local stock changed; refresh reconciliation".into()); }
     if input.choice == "local" && input.state.stock_units.checked_mul(1000) != Some(stock) { return Err("local reconciliation quantity differs from captured stock".into()); }
     let boundary: i64 = tx.query_row("SELECT COALESCE(MAX(id),0) FROM outbox", [], |r|r.get(0)).map_err(|e|e.to_string())?;
@@ -127,7 +127,7 @@ pub fn begin_recovery(conn: &Connection, recovery: RecoveryInput, actor: Option<
     if parent.status!="needs_review" || parent.input.item_id!=recovery.input.item_id || parent.input.state.external_id!=recovery.input.state.external_id { return Err("recovery parent mismatch".into()); }
     let committed=parent.result.ok_or("missing committed parent result")?;
     if recovery.input.state.variant_id!=committed.variant_id || recovery.input.state.epoch!=committed.epoch || recovery.input.state.generation<committed.generation || recovery.input.state.revision<committed.revision || recovery.input.state.sequence<committed.sequence { return Err("recovery requires fresh remote fences".into()); }
-    let stock: i64=tx.query_row("SELECT stock_milli FROM items WHERE id=?1 AND (remote_product_id=?2 OR ('itm_'||id)=?2)",params![recovery.input.item_id,recovery.input.state.external_id],|r|r.get(0)).map_err(|e|e.to_string())?;
+    let stock: i64=tx.query_row("SELECT stock_milli FROM items WHERE id=?1 AND (COALESCE(marketplace_external_id, 'itm_'||id)=?2 OR (marketplace_external_id IS NULL AND remote_product_id=?2))",params![recovery.input.item_id,recovery.input.state.external_id],|r|r.get(0)).map_err(|e|e.to_string())?;
     if stock!=recovery.input.expected_local_stock_milli { return Err("local stock changed; refresh recovery".into()); }
     let parent_target=committed.stock_units.checked_mul(1000).and_then(|n|stock.checked_sub(parent.captured_stock_milli).and_then(|d|n.checked_add(d))).ok_or("stock rebase overflow")?;
     let approved_shortage_milli=Some(if parent_target<0 {parent_target.checked_neg().ok_or("stock rebase overflow")?} else {0});
@@ -165,7 +165,7 @@ pub fn settle(conn: &Connection, operation: &str, result: &StockProtocolState) -
     if status != "pending" { return Err("reconciliation is not pending".into()); }
     let mut intent: ReconciliationIntent = serde_json::from_str(&raw).map_err(|e|e.to_string())?;
     if result.external_id != intent.input.state.external_id || result.variant_id != intent.input.state.variant_id || result.epoch != intent.input.state.epoch || result.sequence < intent.input.state.sequence || Some(result.generation) != intent.input.state.generation.checked_add(1) || result.revision <= intent.input.state.revision || result.stock_units != intent.input.state.stock_units { return Err("reconciliation result identity or fence mismatch".into()); }
-    let current: i64 = tx.query_row("SELECT stock_milli FROM items WHERE id=?1 AND (remote_product_id=?2 OR ('itm_'||id)=?2)", params![intent.input.item_id,result.external_id], |r|r.get(0)).map_err(|e|format!("stock identity changed: {e}"))?;
+    let current: i64 = tx.query_row("SELECT stock_milli FROM items WHERE id=?1 AND (COALESCE(marketplace_external_id, 'itm_'||id)=?2 OR (marketplace_external_id IS NULL AND remote_product_id=?2))", params![intent.input.item_id,result.external_id], |r|r.get(0)).map_err(|e|format!("stock identity changed: {e}"))?;
     // Local movements after capture (including a LAN sale) survive the baseline.
     // Feed writes are blocked for this item while the intent is pending.
     let target = result.stock_units.checked_mul(1000).and_then(|n|current.checked_sub(intent.captured_stock_milli).and_then(|delta|n.checked_add(delta))).ok_or("stock rebase overflow")?;

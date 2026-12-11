@@ -685,6 +685,9 @@ pub fn dispatch_invoke(
         }
         "upsert_item" => {
             let item: repo::ItemPayload = get_arg(&args, "item", "item")?;
+            if item.marketplace_link.is_some() {
+                return Err("Marketplace imports are only available on the desktop host".into());
+            }
             let mut conn = state.conn.lock().map_err(|e| e.to_string())?;
             let id = repo::upsert_item(&mut conn, &item)?;
             serde_json::to_value(id).map_err(|e| e.to_string())
@@ -701,6 +704,9 @@ pub fn dispatch_invoke(
         }
         "import_items" => {
             let items: Vec<repo::ItemPayload> = get_arg(&args, "items", "items")?;
+            if items.iter().any(|item| item.marketplace_link.is_some()) {
+                return Err("Marketplace imports are only available on the desktop host".into());
+            }
             let mut conn = state.conn.lock().map_err(|e| e.to_string())?;
             let res = repo::import_items(&mut conn, &items)?;
             serde_json::to_value(res).map_err(|e| e.to_string())

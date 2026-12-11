@@ -101,36 +101,33 @@ movements through its snapshot watermark are suppressed locally, while other
 items' movements still apply. Baseline suppression and cursor advancement are
 transactional.
 
-## Catalog push
+## Billing catalogs
 
-`pushCatalog` runs after stock work. Ordinary catalog updates are stock-neutral
-on the marketplace; explicit stock reconciliation uses a separate conditional
-operation. Initial publication may establish opening stock.
+Offline-only Billing uses its own items. When a shop is signed in, Billing uses a local
+copy of that shop's MyTownCart catalog. The connection is cached so a running app can
+continue billing offline. Sales and stock adjustments queue locally and resume
+after reconnecting. Connected devices apply stock movements from other devices
+and exclude their own movements from the feed.
 
-1. Refresh local items.
-2. Refresh remote metadata and comparison snapshots. Automatic metadata updates
-   may pull prices, but do not set absolute stock from an ordinary catalog read.
-3. `planPublish(toPlanInputs(items, categories), marketplaceCategories)`
-   decides what is ready vs blocked:
-   - **blocked** — no category mapping, duplicate barcode, missing photo
-     (published hidden), invalid price/MRP (`mrp < price`), etc.;
-   - **ready** — send via `upsertItems` with `visible: !photoMissing`.
-4. Accepted results store `remote_product_id`, `content_hash`,
-   `remote_hash`, `publish_state`.
+**Pulling is automatic; publishing is always manual.**
 
-Only items whose content changed (`needsCatalogPush`) are re-sent after the
-first publish.
+- *Pull:* MyTownCart listings (including products made in the seller app) are
+  imported automatically on start, on reconnect, when the window regains focus
+  and at least every 5 minutes. Imports keep the listing's barcode and MRP.
+  MyTownCart provides the name, price and description for linked items, which
+  are read-only in Billing.
+- *Publish:* every item made in Billing, signed in or not, starts as
+  **Local only**. Only the owner's **Items → Publish** queues it; the next sync
+  (or reconnect, if offline) creates it on MyTownCart as a **hidden** listing.
+  Customers see it only after the seller turns it on in MyTownCart. An item
+  needs a mapped marketplace category before it can be created.
 
-## Photos (D9)
+If MyTownCart rejects the saved session and it cannot be renewed, the sidebar
+shows **MyTownCart: sign in again**. Billing keeps working from the cached
+catalog and keeps queued work until the seller signs in again.
 
-An item without a photo is published hidden; the MyTownCart screen keeps a
-pending list. On *Upload photos*, each photo is sent with
-`isMain = !imageUploadedAt` (the first one becomes the main image) and
-recorded with `recordImageUploads`, which stores `image_uploaded_at` only
-when the hash still matches the file on disk — replacing the photo while an
-upload is in flight does not mark the new bytes as uploaded.
-
-Accepted uploads make the item visible on the next catalog push.
+The background process still uses durable stock delivery and recovery records.
+The Billing screen no longer offers per-field decisions.
 
 ## Reconcile
 
@@ -210,9 +207,8 @@ default); *Sync now* sends `force=1` for stock pulls. The server provides a
 bounded continuation for a multi-page stock pull; without a grant, Billing
 saves each page's cursor and resumes after the poll interval. A 429 is displayed
 as waiting and retried using the server's `Retry-After` when available.
-New items are uploaded only when *Sync all items* (`sync.list_enabled`) is on;
-with it off only already-published items are kept up to date. Run sync from the
-desktop window: the LAN host does not expose all commands needed for a browser
+The saved `sync.list_enabled` preference controls imports from MyTownCart.
+The desktop window runs marketplace sync: the LAN host does not expose all commands needed for a browser
 client to complete a sync. See `LAN.md` for the supported LAN workflows.
 
 Desktop webviews share a process-local sync/reconciliation lock; a stuck owner

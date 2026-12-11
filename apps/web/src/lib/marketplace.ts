@@ -12,7 +12,8 @@ import {
   DEV_WEB_BASE_URL,
   MyTownCartConnector,
 } from "@mytowncart-billing/connector-mytowncart";
-import { currentToken } from "./connection";
+import { currentToken, markMarketplaceSessionExpired } from "./connection";
+import { refreshDesktopToken } from "./desktopOAuth";
 import { isHosted } from "./hosted/mode";
 import { refreshHostedToken } from "./hosted/oauth";
 import { isLanServer } from "./repository";
@@ -38,6 +39,16 @@ export const MARKETPLACE_API_URL =
 
 let connector: MyTownCartConnector | null = null;
 
+/** Renew on 401; if that fails while online, the seller must sign in again. */
+async function renewOrExpire(failedToken: string | null): Promise<boolean> {
+  const renewed = await (isHosted() ? refreshHostedToken : refreshDesktopToken)(failedToken);
+  const online = typeof navigator === "undefined" || navigator.onLine !== false;
+  if (!renewed && online && failedToken !== null && failedToken === currentToken()) {
+    markMarketplaceSessionExpired();
+  }
+  return renewed;
+}
+
 export function getConnector(): MyTownCartConnector {
   if (!connector) {
     connector = new MyTownCartConnector({
@@ -46,7 +57,9 @@ export function getConnector(): MyTownCartConnector {
       appVersion: APP_VERSION,
       variantGroups: variantSyncEnabled(),
       getToken: currentToken,
-      ...(isHosted() ? { onUnauthorized: refreshHostedToken } : {}),
+      ...(!isLanServer()
+        ? { onUnauthorized: renewOrExpire }
+        : {}),
       ...(isLanServer() ? { fetch: lanMarketplaceFetch } : {}),
     });
   }

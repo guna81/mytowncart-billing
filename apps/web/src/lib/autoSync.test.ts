@@ -67,7 +67,7 @@ vi.mock("./syncEngine", () => ({
 }));
 
 vi.mock("./marketplace", () => ({
-  getConnector: () => ({}),
+  getConnector: () => ({ me: async () => ({ sellerId: "shop" }), setStockDeviceId: () => {} }),
 }));
 
 describe("autoSync", () => {
@@ -86,9 +86,9 @@ describe("autoSync", () => {
     useAppStore.getState().setIsSyncing(false);
   });
 
-  it("isAutoSyncConfigured defaults to false when setting is absent", async () => {
+  it("isAutoSyncConfigured defaults to true when setting is absent", async () => {
     const configured = await isAutoSyncConfigured();
-    expect(configured).toBe(false);
+    expect(configured).toBe(true);
   });
 
   it("isAutoSyncConfigured returns false when setting is '0'", async () => {
@@ -257,10 +257,14 @@ describe("autoSync", () => {
       await act(async () => { release("0"); await delayed; });
       await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
       expect(calls.options).toHaveLength(1);
-      expect(calls.options[0]).toMatchObject({ details: false, stockOnly: false, pullStock: true });
+      expect(calls.options[0]).toMatchObject({ serverCatalog: true, stockOnly: false, pullStock: true });
       await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
       expect(calls.options[1]).toMatchObject({ stockOnly: true, pullStock: true });
-      await act(async () => { await vi.advanceTimersByTimeAsync(14 * 60_000); });
+      // The 4-minute tick is still a stock run; the 6-minute tick is past the
+      // 5-minute catalog refresh, so it reads the MyTownCart catalog again.
+      await act(async () => { await vi.advanceTimersByTimeAsync(2 * 60_000); });
+      expect(calls.options.filter((options) => options.stockOnly === false)).toHaveLength(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(2 * 60_000); });
       expect(calls.options.filter((options) => options.stockOnly === false)).toHaveLength(2);
     } finally {
       await act(async () => { root.unmount(); });
@@ -302,12 +306,12 @@ describe("autoSync", () => {
   });
 
   it("sync settings default to 2 minutes and persist changes", async () => {
-    expect(await loadSyncSettings()).toEqual({ intervalMin: 2, details: true, list: false });
+    expect(await loadSyncSettings()).toEqual({ intervalMin: 2, details: true, list: true });
     await setSyncIntervalSetting(15);
-    expect(await loadSyncSettings()).toEqual({ intervalMin: 15, details: true, list: false });
+    expect(await loadSyncSettings()).toEqual({ intervalMin: 15, details: true, list: true });
     expect(useAppStore.getState().syncIntervalMin).toBe(15);
-    await setSyncScopeSetting("list", true);
-    expect((await loadSyncSettings()).list).toBe(true);
+    await setSyncScopeSetting("list", false);
+    expect((await loadSyncSettings()).list).toBe(false);
   });
 
   it("never allows an interval below the server's 2 minute floor", () => {

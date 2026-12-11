@@ -110,6 +110,7 @@ function rowToItem(r: Row): Item {
     isActive: bool(r.is_active),
     photoPath: str(r.photo_path),
     publishState: str(r.publish_state),
+    marketplaceExternalId: r.marketplace_external_id == null ? null : str(r.marketplace_external_id),
     remoteProductId: r.remote_product_id == null ? null : str(r.remote_product_id),
     remoteVariantId: r.remote_variant_id == null ? null : str(r.remote_variant_id),
     contentHash: r.content_hash == null ? null : str(r.content_hash),
@@ -152,10 +153,14 @@ function rowToBillSummary(r: Row): BillSummary {
 const ITEM_SELECT =
   "SELECT i.id, i.name, i.barcode, i.category_id, c.name AS category_name, i.unit_kind, " +
   "i.price_paise, i.mrp_paise, i.tax_rate_bp, i.stock_milli, i.is_active, i.photo_path, " +
-  "i.publish_state, i.remote_product_id, i.remote_variant_id, i.content_hash, " +
+  "i.publish_state, i.marketplace_external_id, i.remote_product_id, i.remote_variant_id, i.content_hash, " +
   "i.photo_path, i.image_hash, i.image_uploaded_at, i.remote_hash, i.hsn_code, i.cost_price_paise, " +
   "i.description, i.brand, i.custom_attributes, i.variant_group, i.variant_options, i.catalog_entry_id, i.updated_at " +
   "FROM items i LEFT JOIN categories c ON c.id = i.category_id";
+
+const CONNECTED_MODE = "(SELECT value FROM app_settings WHERE key = 'catalog.connected')";
+const MARKETPLACE_ITEM = "(i.publish_state = 'queued' OR i.remote_product_id IS NOT NULL OR i.remote_variant_id IS NOT NULL)";
+const ITEM_CATALOG_SCOPE = `(${CONNECTED_MODE} IS NULL OR ${CONNECTED_MODE} = '1' OR NOT ${MARKETPLACE_ITEM})`;
 
 const BILL_SELECT =
   "SELECT b.id, b.number, b.fy, b.status, b.customer_id, cu.name AS customer_name, " +
@@ -166,6 +171,7 @@ const BILL_SELECT =
 function itemToPayload(input: ItemInput, now: string): Record<string, unknown> {
   return {
     id: input.id ?? null,
+    marketplaceLink: input.marketplaceLink ?? null,
     name: input.name,
     barcode: input.barcode,
     categoryId: input.categoryId,
@@ -276,6 +282,7 @@ export class TauriRepository implements BillingRepository {
       outcomes: outcomes.map((o) => ({
         itemId: o.itemId,
         state: o.state,
+        draft: o.draft ?? null,
         updatedAt,
         remoteProductId: o.remoteProductId,
         remoteVariantId: o.remoteVariantId,
@@ -288,10 +295,15 @@ export class TauriRepository implements BillingRepository {
     });
   }
 
+  async queueLocalItem(itemId: number): Promise<void> {
+    const invoke = await this.getInvoke();
+    await invoke("queue_local_item", { itemId });
+  }
+
   async listItems(filter?: ItemFilter): Promise<Item[]> {
     let sql = ITEM_SELECT;
     const params: unknown[] = [];
-    const where: string[] = [];
+    const where: string[] = [`(${ITEM_CATALOG_SCOPE})`];
     if (filter?.archivedOnly) {
       where.push("i.is_active = 0");
     } else if (filter?.activeOnly !== false) {
@@ -315,7 +327,8 @@ export class TauriRepository implements BillingRepository {
 
   async findItemByBarcode(barcode: string): Promise<Item | null> {
     const rows = await this.query(
-      `${ITEM_SELECT} WHERE i.barcode = ?1 AND i.barcode != '' AND i.is_active = 1`,
+      `${ITEM_SELECT} WHERE i.barcode = ?1 AND i.barcode != '' AND i.is_active = 1 AND ${ITEM_CATALOG_SCOPE}
+        ORDER BY CASE WHEN ${CONNECTED_MODE} = '1' AND ${MARKETPLACE_ITEM} THEN 0 ELSE 1 END, i.id LIMIT 1`,
       [barcode],
     );
     return rows[0] ? rowToItem(rows[0]) : null;

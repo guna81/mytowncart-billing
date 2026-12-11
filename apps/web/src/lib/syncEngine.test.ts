@@ -22,8 +22,8 @@ function fakeConnector(overrides: ConnectorOverrides = {}): MarketplaceConnector
   const ok = (items: PublishItem[]): UpsertResult[] =>
     items.map((i) => ({
       externalId: i.externalId,
-      productId: `p-${i.externalId}`,
-      variantId: `v-${i.externalId}`,
+      productId: i.existingLink?.productId ?? `p-${i.externalId}`,
+      variantId: i.existingLink?.variantId ?? `v-${i.externalId}`,
       status: "updated",
       visible: true,
       error: null,
@@ -205,14 +205,58 @@ describe("runSync", () => {
     expect(result.problems).toEqual([]);
   });
 
-  it("marks stock bootstrap required when stock pull encounters a 409 conflict or epoch mismatch", async () => {
+  it("auto-bootstraps stock when stock pull encounters a 409 conflict or epoch mismatch", async () => {
+    const { repo, itemId } = await fixture();
+    let pullCalls = 0;
+    const connector = fakeConnector({
+      stockSnapshot: () => Promise.resolve({
+        epoch: "epoch-2",
+        watermark: 5,
+        items: [{ externalId: `itm_${itemId}`, variantId: "v-1", stockUnits: 12, revision: 1, generation: 1 }],
+      }),
+      reconcileStock: (req) => Promise.resolve({
+        operationId: req.operationId,
+        externalId: req.externalId,
+        variantId: "v-1",
+        status: "applied" as const,
+        stockUnits: req.quantity,
+        revision: 2,
+        generation: 2,
+        epoch: "epoch-2",
+        watermark: 6,
+      }),
+      pullStock: (_cursor, opts) => {
+        pullCalls++;
+        if (pullCalls === 1) {
+          return Promise.reject(new MarketplaceError("bootstrap_required", "A coherent snapshot is required for this feed epoch.", 409));
+        }
+        expect(opts?.epoch).toBe("epoch-2");
+        return Promise.resolve({ epoch: "epoch-2", watermark: 6, moves: [], nextCursor: 6, hasMore: false, continuation: null });
+      },
+    });
+    const result = await runSync({ repo, connector, now, isApproved: () => true }, { stockOnly: true });
+    expect(result.problems).toEqual([]);
+    expect(pullCalls).toBe(2);
+    expect(await repo.getAppSetting("sync.stock_bootstrap_required")).not.toBe("true");
+    expect(await repo.getAppSetting("sync.stock_epoch")).toBe("epoch-2");
+  });
+
+  it("marks stock bootstrap required when auto-bootstrap fails after a 409 conflict", async () => {
     const { repo } = await fixture();
     const connector = fakeConnector({
       pullStock: () => Promise.reject(new MarketplaceError("bootstrap_required", "A coherent snapshot is required for this feed epoch.", 409)),
     });
     const result = await runSync({ repo, connector, now, isApproved: () => true }, { stockOnly: true });
-    expect(result.problems[0]).toContain("A coherent snapshot is required for this feed epoch");
+    expect(result.problems[0]).toContain("stock pull:");
     expect(await repo.getAppSetting("sync.stock_bootstrap_required")).toBe("true");
+  });
+
+  it("skips stock pull cleanly when there are no linked items and no stock epoch yet", async () => {
+    const repo = new MemoryRepository();
+    const connector = fakeConnector();
+    const result = await runSync({ repo, connector, now, isApproved: () => true }, { stockOnly: true });
+    expect(result.problems).toEqual([]);
+    expect(await repo.getAppSetting("sync.stock_bootstrap_required")).toBeNull();
   });
 
   it("surfaces a marketplace clamp even when the movement is accepted", async () => {
@@ -378,6 +422,161 @@ describe("runSync", () => {
     expect(pushes).toHaveLength(0);
     expect(upserts).toBe(0);
     expect(pulls).toBe(0);
+  });
+
+  it("keeps new billing items local and updates a hidden listing without publishing it", async () => {
+    const { repo, itemId } = await fixture();
+    const [linked] = await repo.listItems();
+    const localId = await repo.upsertItem({
+      name: "Local-only item",
+      barcode: "",
+      categoryId: linked!.categoryId,
+      unitKind: "count",
+      pricePaise: 1500,
+      mrpPaise: 0,
+      taxRateBp: 0,
+      openingStockMilli: 2000,
+      isActive: true,
+    });
+    await repo.setItemPhoto(itemId, new Uint8Array([0xff, 0xd8, 0xff]), "hidden-photo");
+    await repo.setItemPhoto(localId, new Uint8Array([0xff, 0xd8, 0xff]), "new-photo");
+    const sent: PublishItem[] = [];
+    let uploaded = 0;
+    const connector = fakeConnector({
+      upsertItems: async (items) => {
+        sent.push(...items);
+        return items.map((item) => ({
+          externalId: item.externalId, productId: "p-1", variantId: "v-1",
+          status: "updated", visible: false, error: null,
+        }));
+      },
+      uploadImage: async () => { uploaded += 1; },
+    });
+
+    // Force also covers the user's Sync Now action.
+    await runSync({ repo, connector, now, isApproved: () => true }, { list: true, force: true });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.existingLink).toEqual({ productId: "p-1", variantId: "v-1" });
+    expect(sent[0]?.isActive).toBeUndefined();
+    expect(uploaded).toBe(0);
+    expect((await repo.listItems()).find((item) => item.id === localId)?.remoteProductId).toBeNull();
+  });
+
+  it("retries connected drafts as hidden items and leaves independent items local", async () => {
+    const repo = new MemoryRepository();
+    const categoryId = await repo.upsertCategory({ name: "Snacks" });
+    const item = { barcode: "", categoryId, unitKind: "count" as const, pricePaise: 900, mrpPaise: 0,
+      taxRateBp: 0, openingStockMilli: 3000, isActive: true };
+    await repo.setAppSetting("catalog.connected", "0");
+    const local = await repo.upsertItem({ ...item, name: "Independent", barcode: "123456" });
+    await repo.setAppSetting("catalog.connected", "1");
+    await repo.setAppSetting("catalog.seller", "shop-1");
+    const draft = await repo.upsertItem({ ...item, name: "Connected" });
+    const sent: PublishItem[][] = [];
+    const connector = fakeConnector({
+      stockSnapshot: async (ids) => ({ epoch: "e1", watermark: 1, items: ids.map((externalId) => ({
+        externalId, variantId: "server-variant", generation: 1, revision: 1, stockUnits: 3,
+      })) }),
+      upsertItems: async (items) => {
+        sent.push(items);
+        if (sent.length === 1) throw new Error("offline");
+        return items.map((input) => ({ externalId: input.externalId, productId: "server-product",
+          variantId: "server-variant", status: "created", visible: false, error: null }));
+      },
+    });
+    const run = () => runSync({ repo, connector, now, isApproved: () => true }, { serverCatalog: true, pullStock: false });
+    // Publishing is manual: an item added while signed in stays local until Publish.
+    await run();
+    expect(sent).toHaveLength(0);
+    expect((await repo.getItem(draft))?.publishState).toBe("local_only");
+    await repo.queueLocalItem(draft);
+    await run();
+    expect((await repo.getItem(draft))?.publishState).toBe("queued");
+    expect((await repo.listItems()).map((entry) => entry.name)).toEqual(["Connected", "Independent"]);
+    expect((await repo.findItemByBarcode("123456"))?.id).toBe(local);
+    await repo.adjustStock(local, -1000, "adjustment");
+    await repo.adjustStock(draft, -4000, "adjustment");
+    await repo.setItemActive(draft, false);
+    await run();
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toEqual(sent[1]);
+    expect(sent[1]).toEqual([expect.objectContaining({ name: "Connected", createHidden: true, isActive: false, stockUnits: 3 })]);
+    expect(await repo.listOutbox("pending")).toEqual([expect.objectContaining({ deltaUnits: -4 })]);
+    expect(await repo.getItem(draft)).toMatchObject({ stockMilli: -1000, isActive: false });
+    expect((await repo.getItem(draft))?.publishState).toBe("hidden");
+    expect(await repo.getItem(local)).toMatchObject({ stockMilli: 2000, remoteProductId: null, publishState: "local_only" });
+    await repo.setAppSetting("catalog.connected", "0");
+    expect((await repo.listItems()).map((entry) => entry.id)).toEqual([local]);
+  });
+
+  it("sends a local item only after an explicit request and keeps its existing invoice", async () => {
+    const repo = new MemoryRepository();
+    await repo.setAppSetting("catalog.connected", "0");
+    const categoryId = await repo.upsertCategory({ name: "Snacks" });
+    const itemId = await repo.upsertItem({
+      name: "Local biscuits", barcode: "123456", categoryId, unitKind: "count", pricePaise: 900,
+      mrpPaise: 0, taxRateBp: 0, openingStockMilli: 3000, isActive: true,
+    });
+    const { billId } = await repo.createBill({
+      fy: "2026", prefix: "INV-", customerId: null, subtotalPaise: 900, taxPaise: 0,
+      totalPaise: 900, createdAt: now().toISOString(),
+      lines: [{ itemId, nameSnapshot: "Local biscuits", qtyMilli: 1000, unitPricePaise: 900,
+        taxRateBp: 0, taxPaise: 0, totalPaise: 900 }],
+      payments: [{ mode: "cash", amountPaise: 900 }],
+    });
+    await expect(repo.queueLocalItem(itemId)).rejects.toThrow("Sign in");
+    await repo.setAppSetting("catalog.seller", "shop-1");
+    await repo.setAppSetting("catalog.connected", "1");
+    const sent: PublishItem[] = [];
+    const connector = fakeConnector({
+      stockSnapshot: async (ids) => ({ epoch: "e1", watermark: 1, items: ids.map((externalId) => ({
+        externalId, variantId: "variant-1", generation: 1, revision: 1, stockUnits: 2,
+      })) }),
+      upsertItems: async (items) => {
+        sent.push(...items);
+        return items.map(({ externalId }) => ({ externalId, productId: "product-1",
+          variantId: "variant-1", status: "created", visible: false, error: null }));
+      },
+    });
+    const run = () => runSync({ repo, connector, now, isApproved: () => true }, { serverCatalog: true, pullStock: false });
+    await run();
+    expect(sent).toHaveLength(0);
+    await repo.queueLocalItem(itemId);
+    await repo.queueLocalItem(itemId);
+    await run();
+    expect(sent).toEqual([expect.objectContaining({ name: "Local biscuits", stockUnits: 2, createHidden: true, isActive: false })]);
+    expect(await repo.getItem(itemId)).toMatchObject({ id: itemId, publishState: "hidden", stockMilli: 2000 });
+    expect((await repo.getBill(billId))?.lines).toEqual([expect.objectContaining({ itemId, nameSnapshot: "Local biscuits" })]);
+    expect(await repo.listOutbox("pending")).toHaveLength(0);
+  });
+
+  it("leaves independent stock alone when a legacy remote identifier matches a local item", async () => {
+    const repo = new MemoryRepository();
+    await repo.setAppSetting("catalog.connected", "0");
+    const itemId = await repo.upsertItem({
+      name: "Local only", barcode: "", categoryId: null, unitKind: "count", pricePaise: 900,
+      mrpPaise: 0, taxRateBp: 0, openingStockMilli: 3000, isActive: true,
+    });
+    await repo.setAppSetting("catalog.connected", "1");
+    const applied = await repo.applyStockPull(null, "1", [{
+      externalId: `itm_${itemId}`, deltaUnits: -1, reason: "online_order", createdAt: now().toISOString(),
+    }]);
+    expect(applied).toEqual([expect.objectContaining({ itemId: null })]);
+    expect(await repo.getItem(itemId)).toMatchObject({ stockMilli: 3000 });
+  });
+
+  it("uses MyTownCart metadata for an existing listing", async () => {
+    const { repo, itemId } = await fixture();
+    const connector = fakeConnector({
+      upsertItems: async () => { throw new Error("linked items cannot be written by catalog refresh"); },
+      listRemoteItems: async () => [{
+        name: "Server name", externalId: `itm_${itemId}`, productId: "p-1",
+        variantId: "v-1", pricePaise: 1700, stockUnits: 10, isActive: true,
+      }],
+    });
+    const outcome = await runSync({ repo, connector, now, isApproved: () => true }, { serverCatalog: true });
+    expect(outcome.problems).toEqual([]);
+    expect(await repo.getItem(itemId)).toMatchObject({ name: "Server name", pricePaise: 1700 });
   });
 
   it("with the list off, linked items are still updated", async () => {

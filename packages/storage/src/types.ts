@@ -39,6 +39,8 @@ export interface Category {
 }
 
 export interface Item {
+  /** Stable wire identity. Older linked items use itm_<local id>. */
+  marketplaceExternalId?: string | null;
   /** Shared catalog identity; distinct from this shop's marketplace offer IDs. */
   catalogEntryId?: string | null;
   id: number;
@@ -166,6 +168,8 @@ export interface OutboxRow {
 /** Remote catalogue entry observed for an item (reconcile + fingerprinting). */
 export interface RemoteItemLink {
   externalId: string;
+  productId?: string;
+  variantId?: string;
   stockUnits: number;
   pricePaise: number;
   remoteHash: string;
@@ -187,6 +191,7 @@ export interface ReconcileFix {
 /** One item's outcome from a publish run; persisted so the UI can show states. */
 export interface PublishOutcome {
   itemId: number;
+  draft?: { openingStockMilli: number; baseline: StockProtocolState };
   /** `local_only` | `queued` | `live` | `hidden` | `pending_store_approval` | `error` */
   state: string;
   remoteProductId: string | null;
@@ -196,6 +201,8 @@ export interface PublishOutcome {
 }
 
 export interface ItemInput {
+  /** Atomically create an already-linked item, or return its existing local ID. */
+  marketplaceLink?: { productId: string; visible: boolean; baseline: StockProtocolState };
   catalogEntryId?: string | null;
   id?: number;
   name: string;

@@ -9,8 +9,8 @@ import type { PlatformProduct } from "@mytowncart-billing/connector-mytowncart";
 import { getRepository } from "./repository";
 
 const KEY = "remote.only";
-/** Background syncs re-read at most this often; "Sync now" always re-reads. */
-export const PLATFORM_ONLY_REFRESH_MS = 30 * 60_000;
+/** Slightly under the 5-minute catalog refresh, so every catalog run also re-reads seller-app products. */
+export const PLATFORM_ONLY_REFRESH_MS = 4 * 60_000;
 
 export interface PlatformOnlySnapshot {
   at: string;

@@ -18,12 +18,16 @@ export function variantSyncEnabled(): boolean {
   }
 }
 
+export const IMPORTED_VARIANT_GROUP_PREFIX = "marketplace:";
+
 /** The `group` a PublishItem carries for an option of an item group. */
 export function groupOf(item: Item | undefined) {
   if (!item || !item.variantGroup) return {};
+  const existing = item.variantGroup.startsWith(IMPORTED_VARIANT_GROUP_PREFIX);
   return {
     group: {
-      id: item.variantGroup,
+      id: existing ? item.variantGroup.slice(IMPORTED_VARIANT_GROUP_PREFIX.length) : item.variantGroup,
+      ...(existing ? { existing } : {}),
       name: baseNameOf(item.name, item.variantOptions),
       options: item.variantOptions,
     },

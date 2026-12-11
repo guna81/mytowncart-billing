@@ -16,6 +16,7 @@ import {
   MarketplaceError,
   type MarketplaceConnector,
   type RemoteItem,
+  type PublishItem,
   type StockPush,
 } from "@mytowncart-billing/connector-mytowncart";
 import {
@@ -41,13 +42,13 @@ import type {
 } from "@mytowncart-billing/storage";
 
 import { isInTauri, isLanServer } from "./repository";
-import { pullPlatformProducts } from "./pullService";
+import { pullMissingRemoteItems, pullPlatformProducts } from "./pullService";
 import { loadPlatformOnly, removeFromPlatformOnly, savePlatformOnly } from "./platformOnly";
 import { groupOf } from "./variantSync";
 import { syncPhotos } from "./photoSync";
 import { loadRemoteSeen, saveRemoteSeen } from "./remoteSeen";
 import { descriptionFingerprint, toWireHtml } from "./richText";
-import { recoverStockReconciliations } from "./reconcileFixes";
+import { bootstrapStock, recoverStockReconciliations } from "./reconcileFixes";
 
 /** Server cap from `me/`; never ask for more. */
 export const DEFAULT_BULK_MAX = 100;
@@ -72,6 +73,8 @@ export interface SyncOutcome {
   pulledPhotos?: number;
   /** Seconds until a throttled or paginated stock pull can be retried. */
   retryAfterSeconds?: number;
+  /** Why individual hidden drafts are still waiting. */
+  draftProblems?: Record<number, string>;
   /** Problems phrased for the seller, one line per failed step. */
   problems: string[];
 }
@@ -102,6 +105,7 @@ function toPlanInputs(items: readonly Item[], categories: readonly Category[]): 
     photoPath: item.photoPath,
     marketplaceCategoryId: item.categoryId === null ? null : (mapped.get(item.categoryId) ?? null),
     lastPublishedHash: item.contentHash,
+    marketplaceExternalId: item.marketplaceExternalId ?? null,
     description: toWireHtml(item.description ?? ""),
     brand: item.brand,
     customAttributes: item.customAttributes,
@@ -114,6 +118,7 @@ export async function runSync(
   deps: SyncDeps,
   options: {
     bulkMax?: number;
+    serverCatalog?: boolean;
     force?: boolean;
     platformOnly?: boolean;
     /** Run the lightweight stock path without a catalog or photo scan. */
@@ -122,7 +127,7 @@ export async function runSync(
     pullStock?: boolean;
     /** Keep items already on MyTownCart up to date: name, description, price, stock. Default on. */
     details?: boolean;
-    /** Publish eligible items (a photo is optional: without one the server keeps it hidden) that are not on MyTownCart yet. Default on. */
+    /** Import listings from MyTownCart. Default on. */
     list?: boolean;
   } = {},
 ): Promise<SyncOutcome> {
@@ -147,18 +152,19 @@ export async function runSync(
     catch (err) { outcome.problems.push(`stock reconciliation: ${message(err)}`); }
     await pushStock(repo, connector, now, outcome, bulkMax);
   }
-  if (!options.stockOnly && (details || list)) {
+  if (!options.stockOnly && details) {
     try {
-      await pushCatalog(repo, connector, outcome, { details, list });
+      if (options.serverCatalog) await sendHiddenDrafts(repo, connector, outcome);
+      else await pushCatalog(repo, connector, outcome);
     } catch (err) {
       outcome.problems.push(`catalog: ${message(err)}`);
     }
   }
   if (details && options.pullStock !== false) await pullStock(repo, connector, outcome, options.force);
-  if (!options.stockOnly) await recordSnapshot(repo, connector, now, outcome, details);
+  if (!options.stockOnly) await recordSnapshot(repo, connector, now, outcome, details, list, options.serverCatalog);
   if (!options.stockOnly && options.platformOnly) {
     await recordPlatformOnly(connector, now, outcome);
-    if (list) await autoPullNew(repo, connector, outcome);
+    if (list) await autoPullPlatformItems(repo, connector, outcome);
   }
   return outcome;
 }
@@ -209,11 +215,150 @@ async function pushStock(
   }
 }
 
+interface FrozenDraft {
+  openingStockMilli: number;
+  payload?: PublishItem;
+}
+
+async function sendHiddenDrafts(repo: BillingRepository, connector: MarketplaceConnector, outcome: SyncOutcome): Promise<void> {
+  const drafts = (await repo.listItems({ activeOnly: false })).filter(
+    (item) => item.publishState === "queued" && item.remoteProductId === null,
+  );
+  if (drafts.length === 0) return;
+  const report = (item: Item, error: string) => {
+    (outcome.draftProblems ??= {})[item.id] = error;
+    outcome.problems.push(`draft ${item.name}: ${error}`);
+  };
+  const ready: { item: Item; key: string; openingStockMilli: number; payload: PublishItem }[] = [];
+  const unplanned: { item: Item; key: string; openingStockMilli: number }[] = [];
+  for (const item of drafts) {
+    const externalId = externalIdOf(item.id, item.marketplaceExternalId);
+    const key = `catalog.draft.${externalId}`;
+    const saved = await repo.getAppSetting(key);
+    if (!item.isActive && saved === null) continue;
+    if (item.variantGroup && saved === null) {
+      report(item, "Create grouped variants in MyTownCart.");
+      continue;
+    }
+    try {
+      const parsed = saved === null ? null : JSON.parse(saved) as FrozenDraft | number;
+      const openingStockMilli = typeof parsed === "number" ? parsed : parsed?.openingStockMilli ?? item.stockMilli;
+      if (parsed !== null && stockUnitsOf(openingStockMilli) === null) throw new Error("Invalid saved opening stock.");
+      const payload = typeof parsed === "object" ? parsed?.payload : undefined;
+      if (payload) {
+        if (payload.externalId !== externalId || payload.createHidden !== true ||
+            payload.isActive !== false || payload.stockUnits !== openingStockMilli / 1000) {
+          throw new Error("The saved draft no longer matches this item.");
+        }
+        ready.push({ item, key, openingStockMilli, payload });
+      } else if (item.isActive) {
+        unplanned.push({ item, key, openingStockMilli });
+      }
+    } catch (err) {
+      report(item, message(err));
+    }
+  }
+
+  if (unplanned.length > 0) {
+    try {
+      const [categories, marketplace] = await Promise.all([repo.listCategories(), connector.listCategories()]);
+      const mappings = categories.map((category) => ({
+        ...category,
+        marketplaceCategoryId: category.marketplaceCategoryId ??
+          marketplace.find((entry) => entry.name.trim().toLowerCase() === category.name.trim().toLowerCase())?.id ?? null,
+      }));
+      const candidates = new Map(unplanned.map((entry) => [entry.item.id, entry]));
+      const plan = planPublish(toPlanInputs(unplanned.map(({ item, openingStockMilli }) => ({
+        ...item, stockMilli: openingStockMilli,
+      })), mappings), marketplace);
+      for (const blocked of plan.blocked) {
+        const candidate = candidates.get(blocked.id);
+        if (candidate) report(candidate.item, blocked.reason.message);
+      }
+      for (const { input, externalId, hash } of plan.ready) {
+        const candidate = candidates.get(input.id);
+        if (!candidate) continue;
+        const { openingStockMilli, key } = candidate;
+        const payload: PublishItem = {
+          externalId, name: input.name.trim(), pricePaise: input.pricePaise,
+          mrpPaise: input.mrpPaise, stockUnits: openingStockMilli / 1000,
+          barcode: input.barcode || null, categoryId: input.marketplaceCategoryId!,
+          contentHash: hash, description: input.description, brand: input.brand,
+          customAttributes: input.customAttributes, catalogEntryId: input.catalogEntryId,
+          createHidden: true, isActive: false,
+        };
+        try {
+          await repo.setAppSetting(key, JSON.stringify({ openingStockMilli, payload } satisfies FrozenDraft));
+          ready.push({ ...candidate, payload });
+        } catch (err) {
+          report(candidate.item, message(err));
+        }
+      }
+    } catch (err) {
+      for (const { item } of unplanned) report(item, message(err));
+    }
+  }
+  if (ready.length === 0) return;
+  const results = await connector.upsertItems(ready.map(({ payload }) => payload));
+  const byId = new Map(results.map((result) => [result.externalId, result]));
+  const accepted = [];
+  for (const { item, key, payload, openingStockMilli } of ready) {
+    const result = byId.get(payload.externalId);
+    if (result?.status === "error") {
+      // The server rejected this item explicitly. Allow corrections while
+      // preserving the opening balance used by any earlier attempt.
+      try {
+        await repo.setAppSetting(key, JSON.stringify({ openingStockMilli } satisfies FrozenDraft));
+      } catch (err) {
+        report(item, message(err));
+        continue;
+      }
+    }
+    if (!result?.productId || !result.variantId || result.status === "error") {
+      report(item, result?.error ?? "Marketplace did not confirm creation");
+      continue;
+    }
+    accepted.push({ item, externalId: payload.externalId, result, hash: payload.contentHash, openingStockMilli });
+  }
+  for (let i = 0; i < accepted.length; i += 200) {
+    const batch = accepted.slice(i, i + 200);
+    let snapshot;
+    try {
+      snapshot = await connector.stockSnapshot(batch.map((entry) => entry.externalId));
+    } catch (err) {
+      for (const { item } of batch) report(item, message(err));
+      continue;
+    }
+    const stock = new Map(snapshot.items.map((entry) => [entry.externalId, entry]));
+    for (const entry of batch) {
+      const baseline = stock.get(entry.externalId);
+      if (!baseline || baseline.variantId !== entry.result.variantId) {
+        report(entry.item, "Marketplace variant changed.");
+        continue;
+      }
+      try {
+        await repo.recordPublish([{
+          itemId: entry.item.id,
+          state: entry.result.visible ? "live" : "hidden",
+          remoteProductId: entry.result.productId,
+          remoteVariantId: entry.result.variantId,
+          contentHash: entry.hash,
+          draft: { openingStockMilli: entry.openingStockMilli, baseline: {
+            ...baseline, epoch: snapshot.epoch, sequence: snapshot.watermark,
+          } },
+        }], new Map());
+        outcome.catalogSent++;
+      } catch (err) {
+        report(entry.item, message(err));
+      }
+    }
+  }
+}
+
 async function pushCatalog(
   repo: BillingRepository,
   connector: MarketplaceConnector,
   outcome: SyncOutcome,
-  scope: { details: boolean; list: boolean },
 ): Promise<void> {
   const [items, categories, marketplace] = await Promise.all([
     repo.listItems({ activeOnly: false }),
@@ -222,15 +367,14 @@ async function pushCatalog(
   ]);
   if (marketplace.length === 0) return;
 
+  const linked = new Map(items.flatMap((item) => item.remoteProductId
+    ? [[item.id, { item, productId: item.remoteProductId, variantId: item.remoteVariantId }] as const]
+    : []));
   const plan = planPublish(toPlanInputs(items, categories), marketplace);
-  // Items the seller unpublished locally are sent as inactive, not skipped.
-  const linkedIds = new Set(
-    items.filter((i) => i.remoteProductId !== null || i.contentHash !== null).map((i) => i.id),
-  );
-  const changed = plan.ready
-    .filter((r) => r.input.lastPublishedHash === null || r.input.lastPublishedHash !== r.hash)
-    // Already on MyTownCart → "details"; not there yet → "the list".
-    .filter((r) => (linkedIds.has(r.input.id) ? scope.details : scope.list));
+  const changed = plan.ready.flatMap((entry) => {
+    const link = linked.get(entry.input.id);
+    return link && entry.input.lastPublishedHash !== entry.hash ? [{ ...entry, ...link }] : [];
+  });
   if (changed.length === 0) return;
 
   // The seller emptied a description that had text at the last look → say so
@@ -248,7 +392,7 @@ async function pushCatalog(
         stockUnits: stockUnitsOf(r.input.stockMilli) ?? 0,
         barcode: r.input.barcode === "" ? null : r.input.barcode,
         categoryId: r.input.marketplaceCategoryId as string,
-        isActive: r.input.isActive,
+        existingLink: { productId: r.productId, variantId: r.variantId },
         contentHash: r.hash,
         description: r.input.description,
         clearDescription:
@@ -258,15 +402,16 @@ async function pushCatalog(
         brand: r.input.brand,
         customAttributes: r.input.customAttributes,
         catalogEntryId: r.input.catalogEntryId,
-        ...groupOf(items.find((i) => i.id === r.input.id)),
+        ...groupOf(r.item),
       })),
     );
     const byExternal = new Map(results.map((r) => [r.externalId, r]));
 
-    // Upload photos for items with pending local photos so they become visible
+    // Upload pending photos only for listings the marketplace reports as live.
     for (const r of changed) {
-      const item = items.find((i) => i.id === r.input.id);
-      if (!item) continue;
+      const result = byExternal.get(r.externalId);
+      if (!result?.visible || result.status === "error" || result.productId !== r.productId) continue;
+      const { item } = r;
       try {
         const images = await repo.listItemImages(item.id);
         if (images.length > 0) {
@@ -281,7 +426,7 @@ async function pushCatalog(
                   const blob = new Blob([photo.bytes as BlobPart], {
                     type: IMAGE_MIME[sniffImage(photo.bytes) ?? "jpeg"],
                   });
-                  await connector.uploadImage(r.externalId, blob, img.isMain);
+                  await connector.uploadImage(r.externalId, blob, img.isMain, { preserveVisibility: true });
                   await repo.recordImageUploads([
                     {
                       itemId: item.id,
@@ -305,7 +450,7 @@ async function pushCatalog(
             const blob = new Blob([photo.bytes as BlobPart], {
               type: IMAGE_MIME[sniffImage(photo.bytes) ?? "jpeg"],
             });
-            await connector.uploadImage(r.externalId, blob, !item.imageUploadedAt);
+            await connector.uploadImage(r.externalId, blob, true, { preserveVisibility: true });
             await repo.recordImageUploads([
               {
                 itemId: item.id,
@@ -321,18 +466,21 @@ async function pushCatalog(
     }
 
     await repo.recordPublish(
-      changed.map((r) => {
+      changed.flatMap((r) => {
         const result = byExternal.get(r.externalId);
-        const ok = result !== undefined && result.status !== "error";
-        if (!ok) outcome.catalogFailed += 1;
-        else outcome.catalogSent += 1;
-        return {
+        if (!result || result.status === "error" || result.productId !== r.productId) {
+          outcome.catalogFailed += 1;
+          outcome.problems.push(`catalog ${r.input.name}: ${result?.error ?? "marketplace link changed"}`);
+          return [];
+        }
+        outcome.catalogSent += 1;
+        return [{
           itemId: r.input.id,
-          state: !ok ? "error" : result.visible ? "live" : "hidden",
-          remoteProductId: result?.productId ?? null,
-          remoteVariantId: result?.variantId ?? null,
-          contentHash: ok ? r.hash : null,
-        };
+          state: result.visible ? "live" : "hidden",
+          remoteProductId: result.productId,
+          remoteVariantId: result.variantId,
+          contentHash: r.hash,
+        }];
       }),
       new Map(
         categories.flatMap((c) =>
@@ -354,16 +502,56 @@ async function pullStock(
   let expectedCursor = await repo.getSyncCursor("stock");
   const stored = Number(expectedCursor ?? "0");
   let cursor = Number.isSafeInteger(stored) && stored >= 0 ? stored : 0;
+  let attemptedBootstrap = false;
+
+  const autoBootstrap = async (): Promise<string | null> => {
+    attemptedBootstrap = true;
+    await bootstrapStock(repo, connector, true);
+    expectedCursor = await repo.getSyncCursor("stock");
+    const nextStored = Number(expectedCursor ?? "0");
+    cursor = Number.isSafeInteger(nextStored) && nextStored >= 0 ? nextStored : 0;
+    return repo.getAppSetting("sync.stock_epoch");
+  };
+
   try {
-    const epoch = await repo.getAppSetting("sync.stock_epoch");
-    if (!epoch) throw new Error("Stock feed bootstrap required: no stock epoch yet");
-    if (await repo.getAppSetting("sync.stock_bootstrap_required") === "true") {
-      throw new Error("Stock feed bootstrap required after protocol upgrade; stock pull is paused to protect historical balances");
+    const hasLinked = (await repo.listItems({ activeOnly: false })).some(
+      (item) => item.remoteProductId !== null || item.remoteVariantId !== null,
+    );
+    if (!hasLinked) return;
+
+    let epoch = await repo.getAppSetting("sync.stock_epoch");
+    const needsBootstrap = !epoch || (await repo.getAppSetting("sync.stock_bootstrap_required")) === "true";
+    if (needsBootstrap) {
+      epoch = await autoBootstrap();
     }
+    if (!epoch) return;
+    let activeEpoch: string = epoch;
+
     let continuation: string | undefined;
     for (let page = 0; page < PULL_PAGE_CAP; page++) {
-      const feed = await connector.pullStock(cursor, { force, continuation, epoch });
-      if (feed.epoch !== epoch) throw new Error("Stock feed epoch changed; bootstrap required");
+      let feed;
+      try {
+        feed = await connector.pullStock(cursor, { force, continuation, epoch: activeEpoch });
+        if (feed.epoch !== activeEpoch) {
+          throw new MarketplaceError("bootstrap_required", "Stock feed epoch changed; bootstrap required", 409);
+        }
+      } catch (err) {
+        const isBootstrapErr =
+          (err instanceof MarketplaceError && (err.status === 409 || err.code === "bootstrap_required")) ||
+          (err instanceof Error && err.message.toLowerCase().includes("bootstrap required"));
+        if (isBootstrapErr && !attemptedBootstrap) {
+          const nextEpoch = await autoBootstrap();
+          if (!nextEpoch) return;
+          activeEpoch = nextEpoch;
+          continuation = undefined;
+          feed = await connector.pullStock(cursor, { force, continuation, epoch: activeEpoch });
+          if (feed.epoch !== activeEpoch) {
+            throw new MarketplaceError("bootstrap_required", "Stock feed epoch changed; bootstrap required", 409);
+          }
+        } else {
+          throw err;
+        }
+      }
       if (feed.nextCursor === cursor && feed.moves.length === 0) {
         if (feed.hasMore) throw new Error("stock feed did not advance its cursor");
         break;
@@ -420,6 +608,8 @@ function remoteItemHash(r: RemoteItem): string {
 function toLinks(remote: readonly RemoteItem[]): RemoteItemLink[] {
   return remote.map((r) => ({
     externalId: r.externalId,
+    productId: r.productId,
+    variantId: r.variantId,
     stockUnits: r.stockUnits,
     pricePaise: r.pricePaise,
     remoteHash: remoteItemHash(r),
@@ -432,20 +622,33 @@ async function recordSnapshot(
   now: Date,
   outcome: SyncOutcome,
   details = false,
+  importListings = false,
+  serverCatalog = false,
 ): Promise<void> {
   try {
     const remoteItems = await connector.listRemoteItems();
+    if (importListings) {
+      try {
+        const imported = await pullMissingRemoteItems(repo, connector, remoteItems);
+        if (imported.pulled.length > 0) outcome.pulledItems = imported.pulled.length;
+        for (const f of imported.failed) outcome.problems.push(`pull ${f.name}: ${f.error}`);
+      } catch (err) {
+        outcome.problems.push(`pull: ${message(err)}`);
+      }
+    }
     if (details) {
-      await pullFromRemote(repo, remoteItems, outcome);
+      await pullFromRemote(repo, remoteItems, outcome, serverCatalog);
       try {
         const items = await repo.listItems({ activeOnly: false });
-        const byExternal = new Map(items.map((i) => [externalIdOf(i.id), i.id]));
-        const byProduct = new Map(items.filter((i) => i.remoteProductId !== null).map((i) => [i.remoteProductId as string, i.id]));
+        const byExternal = new Map(items.map((i) => [externalIdOf(i.id, i.marketplaceExternalId), i]));
         const photos = await syncPhotos(
           repo,
           connector,
           remoteItems,
-          (externalId, productId) => byExternal.get(externalId) ?? byProduct.get(productId) ?? null,
+          (externalId, productId) => {
+            const item = byExternal.get(externalId);
+            return item?.remoteProductId === productId ? item.id : null;
+          },
         );
         if (photos.pulled > 0) outcome.pulledPhotos = photos.pulled;
         outcome.problems.push(...photos.problems);
@@ -471,6 +674,7 @@ async function pullFromRemote(
   repo: BillingRepository,
   remote: readonly RemoteItem[],
   outcome: SyncOutcome,
+  serverCatalog = false,
 ): Promise<void> {
   const byExternal = new Map(remote.map((r) => [r.externalId, r]));
   const priceFixes: ReconcileFix[] = [];
@@ -481,9 +685,10 @@ async function pullFromRemote(
   const describedAs = new Map<number, string>();
   for (const item of await repo.listItems({ activeOnly: false })) {
     const r =
-      byExternal.get(externalIdOf(item.id)) ??
+      byExternal.get(externalIdOf(item.id, item.marketplaceExternalId)) ??
       (item.remoteProductId === null ? undefined : byExternal.get(item.remoteProductId));
-    if (!r) continue;
+    if (!r || item.remoteProductId !== r.productId ||
+        (item.remoteVariantId && item.remoteVariantId !== r.variantId)) continue;
     const remoteDesc = r.description;
     if (remoteDesc !== undefined) {
       const localFp = descriptionFingerprint(item.description ?? "");
@@ -491,7 +696,7 @@ async function pullFromRemote(
       const seen = descBaseline[r.externalId];
       // Changed on MyTownCart since the last look, untouched here → take theirs.
       // Changed in both places → this app wins and pushes (the content hash differs).
-      if (seen !== undefined && seen.r !== remoteFp && seen.l === localFp) {
+      if ((serverCatalog && remoteFp !== localFp) || (seen !== undefined && seen.r !== remoteFp && seen.l === localFp)) {
         describedAs.set(item.id, remoteDesc);
         nextBaseline[r.externalId] = { l: remoteFp, r: remoteFp };
       } else if (seen !== undefined && seen.l !== localFp && localFp === descriptionFingerprint("") && seen.r === remoteFp) {
@@ -501,11 +706,12 @@ async function pullFromRemote(
         nextBaseline[r.externalId] = { l: localFp, r: remoteFp };
       }
     }
-    if (item.remoteHash === null) continue;
-    const parts = item.remoteHash.split(":");
+    if (!serverCatalog && item.remoteHash === null) continue;
+    const parts = item.remoteHash?.split(":") ?? [];
     const before = Number(parts[0]);
     // Remote changed since last look; local unchanged since then → take the remote value.
-    if (Number.isFinite(before) && r.pricePaise !== before && item.pricePaise === before && r.pricePaise > 0) {
+    if (r.pricePaise > 0 && r.pricePaise !== item.pricePaise &&
+        (serverCatalog || (Number.isFinite(before) && item.pricePaise === before))) {
       priceFixes.push({
         itemId: item.id,
         externalId: r.externalId,
@@ -515,15 +721,11 @@ async function pullFromRemote(
       });
     }
     const nameBefore = parts.length >= 4 ? parts.slice(3).join(":") : null;
-    const nameNow = (r.name ?? "").trim();
-    if (nameBefore !== null && nameNow !== "" && nameNow !== nameBefore && item.name === nameBefore) {
+    const nameNow = (serverCatalog && r.variantGroup ? "" : (r.name ?? "")).trim();
+    if (nameNow !== "" && nameNow !== item.name && (serverCatalog || item.name === nameBefore)) {
       renames.push(item);
       renamedTo.set(item.id, nameNow);
     }
-  }
-  if (priceFixes.length > 0) {
-    await repo.applyReconcileFixes(priceFixes);
-    outcome.pulledPrices = priceFixes.length;
   }
   for (const item of renames) {
     await repo.upsertItem({
@@ -544,6 +746,10 @@ async function pullFromRemote(
       customAttributes: item.customAttributes,
       catalogEntryId: item.catalogEntryId,
     });
+  }
+  if (priceFixes.length > 0) {
+    await repo.applyReconcileFixes(priceFixes);
+    outcome.pulledPrices = priceFixes.length;
   }
   if (renames.length > 0) outcome.pulledNames = renames.length;
 
@@ -593,14 +799,13 @@ async function saveDescBaseline(repo: BillingRepository, baseline: DescBaseline)
   await repo.setAppSetting(DESC_BASELINE_KEY, JSON.stringify(baseline));
 }
 
-const PULL_SKIP_KEY = "sync.pull_skip";
 
 /**
  * Products made on MyTownCart become local items, linked so later syncs update
  * them. A product whose link failed is remembered and left for the manual Pull
  * button, so one bad product cannot create a new local item on every run.
  */
-async function autoPullNew(
+async function autoPullPlatformItems(
   repo: BillingRepository,
   connector: MarketplaceConnector,
   outcome: SyncOutcome,
@@ -608,24 +813,14 @@ async function autoPullNew(
   try {
     const snapshot = await loadPlatformOnly();
     if (snapshot === null) return;
-    let skip: string[] = [];
-    try {
-      skip = JSON.parse((await repo.getAppSetting(PULL_SKIP_KEY)) ?? "[]") as string[];
-    } catch {
-      skip = [];
-    }
-    const todo = snapshot.items.filter((p) => !skip.includes(p.productId) && p.variantId !== null);
+    const todo = snapshot.items.filter((p) => p.variantId !== null);
     if (todo.length === 0) return;
     const result = await pullPlatformProducts(repo, connector, todo, await connector.listCategories());
     if (result.pulled.length > 0) {
       await removeFromPlatformOnly(result.pulled);
-      outcome.pulledItems = result.pulled.length;
+      outcome.pulledItems = (outcome.pulledItems ?? 0) + result.pulled.length;
     }
-    if (result.failed.length > 0) {
-      const failedIds = todo.filter((p) => result.failed.some((f) => f.name === p.name)).map((p) => p.productId);
-      await repo.setAppSetting(PULL_SKIP_KEY, JSON.stringify([...skip, ...failedIds]));
-      for (const f of result.failed) outcome.problems.push(`pull ${f.name}: ${f.error}`);
-    }
+    for (const f of result.failed) outcome.problems.push(`pull ${f.name}: ${f.error}`);
   } catch (err) {
     outcome.problems.push(`pull: ${message(err)}`);
   }
@@ -643,11 +838,20 @@ async function recordPlatformOnly(
   }
 }
 
+/** Refresh reconciliation evidence without pushing any catalog or stock changes. */
+export async function refreshReconcileEvidence(repo: BillingRepository, connector: MarketplaceConnector): Promise<void> {
+  await saveRemoteSeen(toLinks(await connector.listRemoteItems()), new Date(), repo);
+}
+
 /** Differences from the last usable snapshot, or null when no snapshot is available. */
 export async function getReconcileSnapshot(
   repo: BillingRepository,
   now: Date = new Date(),
 ): Promise<ReconcileRow[] | null> {
+  return (await getReconcileReview(repo, now))?.rows ?? null;
+}
+
+export async function getReconcileReview(repo: BillingRepository, now: Date = new Date()) {
   const seen = await loadRemoteSeen(now, repo);
   if (seen === null) return null;
   const items = await repo.listItems({ activeOnly: false });
@@ -656,14 +860,25 @@ export async function getReconcileSnapshot(
   for (const link of seen.values()) {
     remote.set(link.externalId, { ...link, isActive: link.remoteHash.split(":")[2] !== "0" });
   }
+  const seenProductIds = new Set([...seen.values()].map((link) => link.productId));
+  const conflicts = items.filter((item) => {
+    if (!item.remoteProductId) return false;
+    const link = seen.get(externalIdOf(item.id, item.marketplaceExternalId));
+    return link ? Boolean(link.productId && (link.productId !== item.remoteProductId ||
+      (item.remoteVariantId && link.variantId && link.variantId !== item.remoteVariantId)))
+      : seenProductIds.has(item.remoteProductId);
+  });
+  const conflictsById = new Set(conflicts.map((item) => item.id));
+  const eligible = items.filter((item) => !conflictsById.has(item.id));
   const rows = reconcile(
-    items.map(
+    eligible.map(
       (item): ReconcileInput => ({
         itemId: item.id,
         name: item.name,
         stockMilli: item.stockMilli,
         pricePaise: item.pricePaise,
         remoteProductId: item.remoteProductId,
+        marketplaceExternalId: item.marketplaceExternalId ?? null,
         isActive: item.isActive,
       }),
     ),
@@ -675,13 +890,13 @@ export async function getReconcileSnapshot(
   for (const intent of await repo.listStockReconciliations()) {
     if (intent.status === "conflict") blocked.add(intent.externalId);
   }
-  for (const item of items) {
-    const externalId = externalIdOf(item.id);
+  for (const item of eligible) {
+    const externalId = externalIdOf(item.id, item.marketplaceExternalId);
     const seenItem = remote.get(externalId);
     if (!blocked.has(externalId) || !seenItem || rows.some((row) => row.itemId === item.id && row.kind === "stock")) continue;
     rows.push({ itemId: item.id, externalId, name: item.name, kind: "stock", localValue: stockUnitsOf(item.stockMilli) ?? 0, remoteValue: seenItem.stockUnits });
   }
-  return rows;
+  return { rows, conflicts: conflicts.map((item) => item.name) };
 }
 
 /** Compatibility for callers that do not yet display the unavailable state. */

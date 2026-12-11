@@ -203,6 +203,7 @@ export function ItemFormScreen() {
         await loadPhotos(editId);
         const item = await repo.getItem(editId);
         if (item) {
+          setLoadedPublished(item.remoteProductId !== null);
           setCatalogEntryId(item.catalogEntryId ?? null);
           if (item.variantGroup) {
             const siblings = (await repo.listItems({})).filter((i) => i.variantGroup === item.variantGroup);
@@ -223,7 +224,6 @@ export function ItemFormScreen() {
             setName(baseNameOf(item.name, item.variantOptions));
           } else {
             setLoadedIsPlain(true);
-            setLoadedPublished(item.remoteProductId !== null);
             setPlainStock(formatQty(item.stockMilli));
             setName(item.name);
           }
@@ -265,6 +265,7 @@ export function ItemFormScreen() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (loadedPublished) return;
     setError(null);
     const pricePaise = parsePaise(price || "0");
     const mrpPaise = parsePaise(mrp || "0");
@@ -363,7 +364,7 @@ export function ItemFormScreen() {
           });
         }
         bumpDataVersion();
-        triggerImmediateSync();
+        triggerImmediateSync(true);
         navigate("/items");
         return;
       }
@@ -399,7 +400,7 @@ export function ItemFormScreen() {
       }
 
       bumpDataVersion();
-      triggerImmediateSync();
+      triggerImmediateSync(true);
       navigate("/items");
     } catch (err) {
       setError(t("common.error", { message: err instanceof Error ? err.message : String(err) }));
@@ -417,7 +418,7 @@ export function ItemFormScreen() {
     try {
       await getRepository().setItemActive(editId, !isActive);
       bumpDataVersion();
-      triggerImmediateSync();
+      triggerImmediateSync(true);
       navigate("/items");
     } catch (err) {
       setError(t("common.error", { message: err instanceof Error ? err.message : String(err) }));
@@ -1144,10 +1145,11 @@ export function ItemFormScreen() {
             >
               {t("common.cancel")}
             </button>
+            {loadedPublished && <p className="text-sm text-gray-600">{t("mtc.edit_on_marketplace")}</p>}
             <button
               type="submit"
               data-testid="item-save"
-              disabled={busy}
+              disabled={busy || loadedPublished}
               className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors shadow-xs"
             >
               {t("common.save")}

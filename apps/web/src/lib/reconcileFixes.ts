@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { externalIdOf } from "@mytowncart-billing/core";
 import { reconcile, type ReconcileRow } from "@mytowncart-billing/core";
 import { MarketplaceError, type MarketplaceConnector } from "@mytowncart-billing/connector-mytowncart";
 import type { BillingRepository, ReconcileFix, StockProtocolState, StockReconciliationIntent } from "@mytowncart-billing/storage";
@@ -18,7 +19,7 @@ export async function validateReconcileTargets(
   const stale = () => new Error("Reconciliation has changed. Run Sync now and review the differences again.");
   const seen = await loadRemoteSeen(new Date(), repo);
   if (seen === null) throw stale();
-  const remoteItems = await connector.listRemoteItems();
+  const remoteItems = (await connector.listRemoteItems()).filter((item) => item.externalId);
   const remote = new Map(remoteItems.map((item) => [item.externalId, item]));
   // Duplicate IDs make the result ambiguous; never choose an arbitrary entry.
   if (remote.size !== remoteItems.length) throw stale();
@@ -31,9 +32,18 @@ export async function validateReconcileTargets(
     ))) throw stale();
   }
   const items = await repo.listItems({ activeOnly: false });
+  for (const target of targets) {
+    const item = items.find((candidate) => candidate.id === target.itemId);
+    const listed = remote.get(target.externalId);
+    if (item && listed && (listed.productId !== item.remoteProductId ||
+        (item.remoteVariantId && listed.variantId !== item.remoteVariantId))) {
+      throw new Error(`The MyTownCart link for ${item.name} points to a different listing. Refresh the list to review it.`);
+    }
+  }
   const currentRows = reconcile(items.map((item) => ({
     itemId: item.id, name: item.name, stockMilli: item.stockMilli,
     pricePaise: item.pricePaise, remoteProductId: item.remoteProductId, isActive: item.isActive,
+    marketplaceExternalId: item.marketplaceExternalId ?? null,
   })), remote);
   for (const target of targets) {
     if (target.kind !== "stock" || currentRows.some((row) => row.itemId === target.itemId && row.kind === "stock")) continue;
@@ -124,28 +134,67 @@ export async function recoverStockShortage(
 export async function bootstrapStock(
   repo: BillingRepository, connector: MarketplaceConnector, pull: boolean,
 ): Promise<void> {
-  await repo.setAppSetting("sync.stock_bootstrap_required", "true");
   await recoverStockReconciliations(repo, connector);
   // Linked = has a marketplace id. A bare content hash (local_only items) is not a link;
   // the marketplace rejects the whole snapshot batch with unknown_item for such an item.
-  const items = (await repo.listItems({ activeOnly: false })).filter((item) => item.remoteProductId !== null || item.remoteVariantId !== null);
+  let items = (await repo.listItems({ activeOnly: false })).filter((item) => item.remoteProductId !== null || item.remoteVariantId !== null);
+  if (items.length === 0) {
+    await repo.setAppSetting("sync.stock_bootstrap_required", "false");
+    return;
+  }
+  await repo.setAppSetting("sync.stock_bootstrap_required", "true");
   let epoch: string | null = null;
+  let prunedStale = false;
   const completed = new Map((await repo.listStockProtocolStates()).map((state) => [state.externalId, state]));
-  for (let index = 0; index < items.length; index += 200) {
+  for (let index = 0; index < items.length; ) {
     const batch = items.slice(index, index + 200);
-    const ids = batch.map((item) => `itm_${item.id}`);
-    const snapshot = await connector.stockSnapshot(ids);
+    const ids = batch.map((item) => externalIdOf(item.id, item.marketplaceExternalId));
+    let snapshot;
+    try {
+      snapshot = await connector.stockSnapshot(ids);
+    } catch (error) {
+      // If a previously linked item was deleted or unlinked on MyTownCart,
+      // the server rejects the whole snapshot batch with 404 unknown_item.
+      // Prune stale local links against the live marketplace catalog once and retry.
+      if (!prunedStale && error instanceof MarketplaceError && (error.status === 404 || error.code === "unknown_item")) {
+        prunedStale = true;
+        const remoteIds = new Set((await connector.listRemoteItems()).map((r) => r.externalId));
+        const stale = items.filter((item) => !remoteIds.has(externalIdOf(item.id, item.marketplaceExternalId)));
+        if (stale.length > 0) {
+          await repo.recordPublish(
+            stale.map((item) => ({
+              itemId: item.id,
+              state: "local_only",
+              remoteProductId: null,
+              remoteVariantId: null,
+              contentHash: null,
+            })),
+            new Map(),
+          );
+          items = items.filter((item) => remoteIds.has(externalIdOf(item.id, item.marketplaceExternalId)));
+          if (items.length === 0) {
+            await repo.setAppSetting("sync.stock_bootstrap_required", "false");
+            return;
+          }
+          continue;
+        }
+      }
+      throw error;
+    }
     if (epoch && snapshot.epoch !== epoch) throw new Error("Marketplace stock epoch changed during bootstrap; retry");
     epoch = snapshot.epoch;
     const remote = new Map(snapshot.items.map((item) => [item.externalId, item]));
     if (remote.size !== snapshot.items.length) throw new Error("Ambiguous marketplace stock snapshot");
     for (const item of batch) {
-      const externalId = `itm_${item.id}`;
+      const externalId = externalIdOf(item.id, item.marketplaceExternalId);
       const stock = remote.get(externalId);
       if (!stock) throw new Error(`Marketplace stock item missing: ${item.name}`);
+      if (item.remoteVariantId && stock.variantId !== item.remoteVariantId) {
+        throw new Error(`The MyTownCart stock link for ${item.name} points to a different variant.`);
+      }
       const done = completed.get(externalId);
       if (done?.epoch === epoch && done.variantId === stock.variantId) continue;
-      if (!Number.isSafeInteger(item.stockMilli / 1000)) throw new Error(`Stock must be whole units: ${item.name}`);
+      if (!pull && !Number.isSafeInteger(item.stockMilli / 1000)) throw new Error(`Stock must be whole units: ${item.name}`);
       const intent = await repo.beginStockReconciliation({
         ...protocolState(stock, epoch, snapshot.watermark), operationId: crypto.randomUUID(),
         itemId: item.id, choice: pull ? "remote" : "local",
@@ -155,8 +204,12 @@ export async function bootstrapStock(
       const settled = await recoverIntent(repo, connector, intent);
       if (settled.status === "needs_review") throw new Error("Marketplace decision committed; local shortage requires explicit stock recovery review.");
     }
+    index += 200;
   }
-  if (!epoch) throw new Error("No linked stock items to bootstrap");
+  if (!epoch) {
+    await repo.setAppSetting("sync.stock_bootstrap_required", "false");
+    return;
+  }
   await repo.activateStockEpoch(epoch);
 }
 

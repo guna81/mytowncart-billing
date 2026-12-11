@@ -114,6 +114,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "shared_catalog",
         sql: include_str!("../migrations/0018_shared_catalog.sql"),
     },
+    Migration {
+        version: 19,
+        name: "marketplace_identity",
+        sql: include_str!("../migrations/0019_marketplace_identity.sql"),
+    },
 ];
 
 /// Version whose application also runs [`repair_missing_columns`].

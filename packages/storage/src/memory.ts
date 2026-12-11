@@ -7,7 +7,7 @@
  * and Playwright).
  */
 
-import { formatInvoiceNumber, localIsoTimestamp, sortBatchesFifo, type ReportBill } from "@mytowncart-billing/core";
+import { externalIdOf, formatInvoiceNumber, localIsoTimestamp, sortBatchesFifo, type ReportBill } from "@mytowncart-billing/core";
 import { setSessionToken } from "./session";
 import { buildCustomerLedger, creditNoteCashRefunds, type LedgerBill } from "./ledger";
 import type {
@@ -77,9 +77,10 @@ interface MemoryPhoto {
 export type MemoryState = Record<string, unknown>;
 
 /** Fields that are not shop data and must never be exported or replaced. */
-const NON_STATE_FIELDS = new Set(["kind"]);
+const NON_STATE_FIELDS = new Set(["kind", "useUniqueMarketplaceIds"]);
 
 export class MemoryRepository implements BillingRepository {
+  constructor(private readonly useUniqueMarketplaceIds = false) {}
   readonly kind = "memory" as const;
 
   private shopProfile: ShopProfile | null = null;
@@ -198,6 +199,17 @@ export class MemoryRepository implements BillingRepository {
     outcomes: readonly PublishOutcome[],
     marketplaceCategoryIds: ReadonlyMap<number, string>,
   ): Promise<void> {
+    for (const outcome of outcomes) {
+      if (!outcome.draft) continue;
+      const item = this.items.get(outcome.itemId);
+      const { baseline, openingStockMilli } = outcome.draft;
+      if (item?.publishState !== "queued" || outcome.remoteVariantId !== baseline.variantId ||
+          externalIdOf(item.id, item.marketplaceExternalId) !== baseline.externalId ||
+          !Number.isSafeInteger((item.stockMilli - openingStockMilli) / 1000)) {
+        throw new Error("Draft stock identity changed");
+      }
+      this.validateStockState(baseline);
+    }
     for (const [categoryId, marketplaceCategoryId] of marketplaceCategoryIds) {
       const category = this.categories.get(categoryId);
       if (category) category.marketplaceCategoryId = marketplaceCategoryId;
@@ -209,15 +221,59 @@ export class MemoryRepository implements BillingRepository {
       item.remoteProductId = outcome.remoteProductId;
       item.remoteVariantId = outcome.remoteVariantId;
       item.contentHash = outcome.contentHash;
+      if (outcome.draft) {
+        const { baseline, openingStockMilli } = outcome.draft;
+        const pendingDelta = item.stockMilli - openingStockMilli;
+        const remoteDelta = baseline.stockUnits * 1000 - openingStockMilli;
+        if (remoteDelta) this.recordMovement(item.id, remoteDelta, "adjustment", "sync", baseline.externalId);
+        this.stockStates.set(baseline.externalId, { ...baseline });
+        this.appSettings.set("sync.stock_bootstrap_required", "true");
+        this.appSettings.delete(`catalog.draft.${baseline.externalId}`);
+        if (pendingDelta) {
+          this.outbox.push({
+            id: this.nextIds.outbox++,
+            idempotencyKey: crypto.randomUUID(),
+            externalId: baseline.externalId,
+            deltaUnits: pendingDelta / 1000,
+            reason: "adjustment",
+            attempts: 0,
+            nextAttemptAt: null,
+            status: "pending",
+          });
+        }
+      }
     }
+  }
+
+  async queueLocalItem(itemId: number): Promise<void> {
+    if (this.appSettings.get("catalog.connected") !== "1" || !this.appSettings.get("catalog.seller")) {
+      throw new Error("Sign in to MyTownCart before publishing an item.");
+    }
+    const item = this.items.get(itemId);
+    if (item?.publishState === "queued" && item.isActive) return;
+    if (!item?.isActive || item.publishState !== "local_only" || item.remoteProductId || item.remoteVariantId) {
+      throw new Error("Only active local items can be published.");
+    }
+    if (item.variantGroup) throw new Error("Create grouped variants in MyTownCart.");
+    if (item.unitKind !== "count" || item.stockMilli < 0 || item.stockMilli % 1000 !== 0 || item.pricePaise <= 0) {
+      throw new Error("Use a per-piece item with a positive price and whole, nonnegative stock.");
+    }
+    item.marketplaceExternalId ??= `itm_${crypto.randomUUID()}`;
+    item.publishState = "queued";
   }
 
   private categoryName(categoryId: number | null): string | null {
     return categoryId === null ? null : (this.categories.get(categoryId)?.name ?? null);
   }
 
+  private matchesCatalogMode(item: Item): boolean {
+    const mode = this.appSettings.get("catalog.connected");
+    const connected = item.publishState === "queued" || item.remoteProductId !== null || item.remoteVariantId !== null;
+    return mode === undefined || (mode === "1") === connected;
+  }
+
   async listItems(filter?: ItemFilter): Promise<Item[]> {
-    let rows = [...this.items.values()];
+    let rows = [...this.items.values()].filter((item) => this.appSettings.get("catalog.connected") === "1" || this.matchesCatalogMode(item));
     if (filter?.archivedOnly) {
       rows = rows.filter((i) => !i.isActive);
     } else if (filter?.activeOnly !== false) {
@@ -246,9 +302,9 @@ export class MemoryRepository implements BillingRepository {
 
   async findItemByBarcode(barcode: string): Promise<Item | null> {
     if (barcode === "") return null;
-    return (
-      [...this.items.values()].find((i) => i.barcode === barcode && i.isActive) ?? null
-    );
+    const matches = [...this.items.values()].filter((item) => item.barcode === barcode && item.isActive);
+    return matches.find((item) => this.matchesCatalogMode(item)) ??
+      (this.appSettings.get("catalog.connected") === "1" ? matches[0] : undefined) ?? null;
   }
 
   private insertOrUpdateItem(input: ItemInput): number {
@@ -281,9 +337,29 @@ export class MemoryRepository implements BillingRepository {
       });
       return input.id;
     }
+    const link = input.marketplaceLink;
+    if (link) {
+      this.validateStockState(link.baseline);
+      if (link.baseline.stockUnits * 1000 !== input.openingStockMilli) throw new Error("Marketplace opening stock differs from its baseline");
+      const existing = [...this.items.values()].find((item) =>
+        externalIdOf(item.id, item.marketplaceExternalId) === link.baseline.externalId
+        && item.remoteProductId === link.productId && item.remoteVariantId === link.baseline.variantId);
+      if (existing) return existing.id;
+      if ([...this.items.values()].some((item) => item.marketplaceExternalId === link.baseline.externalId)) {
+        throw new Error("Marketplace listing identity changed");
+      }
+      if (this.useUniqueMarketplaceIds) {
+        // Older hosted rows did not store an ID until they were linked. If
+        // one of those rows would claim this remote ID, give it its own ID.
+        const unlinked = [...this.items.values()].find((item) => !item.marketplaceExternalId
+          && item.remoteProductId === null && item.contentHash === null
+          && externalIdOf(item.id) === link.baseline.externalId);
+        if (unlinked) unlinked.marketplaceExternalId = `itm_${crypto.randomUUID()}`;
+      }
+    }
     // Same rule as the Rust shell: a known barcode re-import updates the item.
-    if (input.barcode !== "") {
-      const existing = [...this.items.values()].find((i) => i.barcode === input.barcode);
+    if (!link && input.barcode !== "") {
+      const existing = [...this.items.values()].find((i) => i.barcode === input.barcode && this.matchesCatalogMode(i));
       if (existing) {
         return this.insertOrUpdateItem({ ...input, id: existing.id, openingStockMilli: 0 });
       }
@@ -302,9 +378,11 @@ export class MemoryRepository implements BillingRepository {
       stockMilli: 0,
       isActive: input.isActive,
       photoPath: "",
-      publishState: "local_only",
-      remoteProductId: null,
-      remoteVariantId: null,
+      // Publishing is always explicit: a new item stays local until queueLocalItem.
+      publishState: link ? (link.visible ? "live" : "hidden") : "local_only",
+      marketplaceExternalId: link?.baseline.externalId ?? (this.useUniqueMarketplaceIds ? `itm_${crypto.randomUUID()}` : null),
+      remoteProductId: link?.productId ?? null,
+      remoteVariantId: link?.baseline.variantId ?? null,
       contentHash: null,
       photoFile: "",
       imageHash: null,
@@ -320,10 +398,23 @@ export class MemoryRepository implements BillingRepository {
       variantOptions: input.variantOptions ? { ...input.variantOptions } : {},
       updatedAt: now,
     });
+    if (link) {
+      this.stockStates.set(link.baseline.externalId, { ...link.baseline });
+      this.appSettings.set("sync.stock_bootstrap_required", "true");
+    }
     if (input.openingStockMilli !== 0) {
       this.recordMovement(id, input.openingStockMilli, "opening", null, null);
     }
     return id;
+  }
+
+  async assignIdsToUnpublishedItems(): Promise<void> {
+    for (const item of this.items.values()) {
+      if (!item.marketplaceExternalId && item.remoteProductId === null &&
+          item.remoteVariantId === null && item.contentHash === null) {
+        item.marketplaceExternalId = `itm_${crypto.randomUUID()}`;
+      }
+    }
   }
 
   async upsertItem(input: ItemInput): Promise<number> {
@@ -475,7 +566,7 @@ export class MemoryRepository implements BillingRepository {
       this.outbox.push({
         id: this.nextIds.outbox++,
         idempotencyKey: key,
-        externalId: `itm_${itemId}`,
+        externalId: externalIdOf(itemId, item.marketplaceExternalId),
         deltaUnits: deltaMilli / 1000,
         reason: remoteReason,
         attempts: 0,
@@ -895,7 +986,7 @@ export class MemoryRepository implements BillingRepository {
     if (!epoch || this.unresolvedStock()) throw new Error("recover pending stock reconciliation before activation");
     for (const item of this.items.values()) {
       if (!item.remoteProductId) continue;
-      const state = this.stockStates.get(item.remoteProductId) ?? this.stockStates.get(`itm_${item.id}`);
+      const state = this.stockStates.get(item.remoteProductId) ?? this.stockStates.get(externalIdOf(item.id, item.marketplaceExternalId));
       if (state?.epoch !== epoch) throw new Error("all linked items require a reconciled stock baseline");
     }
     if (this.appSettings.get("sync.stock_epoch") !== epoch) { this.cursors.set("stock", "0"); this.appSettings.set("sync.stock_epoch", epoch); }
@@ -912,7 +1003,7 @@ export class MemoryRepository implements BillingRepository {
     if (!input.operationId || !["local", "remote"].includes(input.choice)) throw new Error("invalid reconciliation input");
     if ([...this.stockIntents.values()].some((i) => i.externalId === input.externalId && (i.status === "pending" || i.status === "needs_review"))) throw new Error("stock reconciliation pending");
     const item = this.items.get(input.itemId);
-    if (!item || (item.remoteProductId !== input.externalId && `itm_${item.id}` !== input.externalId)) throw new Error("stock identity changed");
+    if (!item || ((item.marketplaceExternalId || item.remoteProductId !== input.externalId) && externalIdOf(item.id, item.marketplaceExternalId) !== input.externalId)) throw new Error("stock identity changed");
     if (item.stockMilli !== input.expectedLocalStockMilli || (input.choice === "local" && input.stockUnits * 1000 !== item.stockMilli)) throw new Error("local stock changed; refresh reconciliation");
     const intent: import("./types").StockReconciliationIntent = { ...input, capturedStockMilli: item.stockMilli, sourceBoundary: Math.max(0, ...this.outbox.map((r) => r.id)), status: "pending" };
     this.stockIntents.set(input.operationId, intent);
@@ -934,7 +1025,7 @@ export class MemoryRepository implements BillingRepository {
     const committed = parent.result;
     if (parent.itemId !== input.itemId || parent.externalId !== input.externalId || committed.variantId !== input.variantId || committed.epoch !== input.epoch || input.generation < committed.generation || input.revision < committed.revision || input.sequence < committed.sequence) throw new Error("recovery parent or fresh remote fence mismatch");
     const item = this.items.get(input.itemId);
-    if (!item || (item.remoteProductId !== input.externalId && `itm_${item.id}` !== input.externalId) || item.stockMilli !== input.expectedLocalStockMilli) throw new Error("local stock changed; refresh recovery");
+    if (!item || ((item.marketplaceExternalId || item.remoteProductId !== input.externalId) && externalIdOf(item.id, item.marketplaceExternalId) !== input.externalId) || item.stockMilli !== input.expectedLocalStockMilli) throw new Error("local stock changed; refresh recovery");
     const parentTarget = committed.stockUnits * 1000 + item.stockMilli - parent.capturedStockMilli;
     if (!Number.isSafeInteger(parentTarget)) throw new Error("stock rebase overflow");
     const intent: import("./types").StockReconciliationIntent = { ...request, parentOperationId, reason, actor: null, createdAt: new Date().toISOString(), approvedShortageMilli: Math.max(0, -parentTarget), capturedStockMilli: item.stockMilli, sourceBoundary: Math.max(0, ...this.outbox.map((r) => r.id)), status: "pending" };
@@ -958,7 +1049,7 @@ export class MemoryRepository implements BillingRepository {
     }
     if (intent.status !== "pending") throw new Error("reconciliation is not pending");
     const item = this.items.get(intent.itemId);
-    if (!item || (item.remoteProductId !== result.externalId && `itm_${item.id}` !== result.externalId)) throw new Error("stock identity changed");
+    if (!item || ((item.marketplaceExternalId || item.remoteProductId !== result.externalId) && externalIdOf(item.id, item.marketplaceExternalId) !== result.externalId)) throw new Error("stock identity changed");
     if (result.externalId !== intent.externalId || result.variantId !== intent.variantId || result.epoch !== intent.epoch || result.sequence < intent.sequence || result.generation !== intent.generation + 1 || result.revision <= intent.revision || result.stockUnits !== intent.stockUnits) throw new Error("reconciliation result identity or fence mismatch");
     const target = result.stockUnits * 1000 + item.stockMilli - intent.capturedStockMilli;
     if (!Number.isSafeInteger(target)) throw new Error("stock rebase overflow");
@@ -1042,7 +1133,7 @@ export class MemoryRepository implements BillingRepository {
     const activeEpoch = this.appSettings.get("sync.stock_epoch");
     if (activeEpoch) {
       for (const item of this.items.values()) {
-        if (item.remoteProductId && (this.stockStates.get(item.remoteProductId) ?? this.stockStates.get(`itm_${item.id}`))?.epoch !== activeEpoch) throw new Error("new linked item requires stock baseline before feed application");
+        if (item.remoteProductId && (this.stockStates.get(item.remoteProductId) ?? this.stockStates.get(externalIdOf(item.id, item.marketplaceExternalId)))?.epoch !== activeEpoch) throw new Error("new linked item requires stock baseline before feed application");
       }
       if (moves.some((m) => m.epoch !== activeEpoch || m.sequence === undefined)) throw new Error("stock feed epoch mismatch or sequence missing");
     }
@@ -1053,12 +1144,14 @@ export class MemoryRepository implements BillingRepository {
       if (!["online_order", "order_cancel", "adjustment", "import"].includes(move.reason) || !Number.isSafeInteger(move.deltaUnits * 1000)) throw new Error("invalid remote stock movement");
     }
     const applied: { externalId: string; itemId: number | null; deltaMilli: number }[] = [];
+    const linkedOnly = this.appSettings.has("catalog.connected");
     for (const move of moves) {
       const baseline = this.stockStates.get(move.externalId);
       if (baseline && move.sequence! <= baseline.sequence) continue;
       if (move.deltaUnits === 0) continue;
       const item = [...this.items.values()].find(
-        (i) => i.remoteProductId === move.externalId || `itm_${i.id}` === move.externalId,
+        (i) => (!linkedOnly || i.remoteProductId !== null) &&
+          ((!i.marketplaceExternalId && i.remoteProductId === move.externalId) || externalIdOf(i.id, i.marketplaceExternalId) === move.externalId),
       );
       const deltaMilli = move.deltaUnits * 1000;
       if (item) this.recordMovement(item.id, deltaMilli, move.reason, "sync", move.externalId);
@@ -1072,7 +1165,7 @@ export class MemoryRepository implements BillingRepository {
     let linked = 0;
     for (const link of items) {
       const item = [...this.items.values()].find(
-        (i) => i.remoteProductId === link.externalId || `itm_${i.id}` === link.externalId,
+        (i) => (!i.marketplaceExternalId && i.remoteProductId === link.externalId) || externalIdOf(i.id, i.marketplaceExternalId) === link.externalId,
       );
       if (!item) continue;
       item.remoteHash = link.remoteHash;
@@ -1105,7 +1198,7 @@ export class MemoryRepository implements BillingRepository {
       const item = this.items.get(fix.itemId);
       if (!item) throw new Error(`no item with id ${fix.itemId}`);
       const state = staged.get(item.id) ?? { remoteProductId: item.remoteProductId, stockMilli: item.stockMilli };
-      if (state.remoteProductId !== fix.externalId && `itm_${item.id}` !== fix.externalId) {
+      if ((item.marketplaceExternalId || state.remoteProductId !== fix.externalId) && externalIdOf(item.id, item.marketplaceExternalId) !== fix.externalId) {
         throw new Error(`item ${fix.itemId} is not linked to ${fix.externalId}`);
       }
       if (fix.pullToLocal && fix.kind === "price" &&

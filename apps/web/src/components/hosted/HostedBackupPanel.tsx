@@ -13,7 +13,7 @@ import {
 } from "../../lib/hosted/backupKey";
 import { backupNow, useCloudBackupStatus } from "../../lib/hosted/cloudBackup";
 import { DESKTOP_DOWNLOAD_URL } from "../../lib/hosted/mode";
-import { getHostedRepository, signOutAndWipe } from "../../lib/hosted/session";
+import { getHostedRepository, signOutKeepingData } from "../../lib/hosted/session";
 import { LegalLinks } from "./LegalLinks";
 import { RecoveryKeyConfirm } from "./RecoveryKeyConfirm";
 
@@ -72,12 +72,12 @@ export function HostedBackupPanel() {
   };
 
   const signOut = async () => {
-    const prompt = mode === "private" ? t("hosted.sign_out_confirm") : t("hosted.sign_out_confirm_managed");
-    if (!window.confirm(prompt)) return;
     setSigningOut(true);
     setError(null);
-    if (!(await signOutAndWipe())) {
-      setError(t("hosted.sign_out_backup_failed"));
+    try {
+      await signOutKeepingData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
       setSigningOut(false);
     }
   };

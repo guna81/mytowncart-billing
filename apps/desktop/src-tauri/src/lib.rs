@@ -12,6 +12,7 @@ pub(crate) mod backup;
 pub(crate) mod db;
 pub(crate) mod keychain;
 pub(crate) mod media;
+pub(crate) mod oauth_callback;
 pub(crate) mod reconcile;
 pub(crate) mod stock_protocol;
 pub(crate) mod repo;
@@ -237,6 +238,17 @@ fn upsert_item(state: tauri::State<'_, AppState>, item: repo::ItemPayload,
     let mut conn = state.conn.lock().map_err(|e| e.to_string())?;
     state.auth.authorize(&conn, "upsert_item", session.as_deref())?;
     repo::upsert_item(&mut conn, &item)
+}
+
+#[tauri::command]
+fn queue_local_item(
+    state: tauri::State<'_, AppState>,
+    item_id: i64,
+    session: Option<String>,
+) -> Result<(), String> {
+    let conn = state.conn.lock().map_err(|err| err.to_string())?;
+    state.auth.authorize(&conn, "queue_local_item", session.as_deref())?;
+    repo::queue_local_item(&conn, item_id)
 }
 
 #[tauri::command]
@@ -1082,11 +1094,44 @@ fn lan_server_stop(
     server_mgr.stop()
 }
 
+#[tauri::command]
+fn oauth_loopback_start(
+    state: tauri::State<'_, oauth_callback::OAuthLoopbackManager>,
+) -> Result<oauth_callback::OAuthLoopbackStart, String> {
+    state.start()
+}
+
+#[tauri::command]
+async fn oauth_loopback_wait(
+    state: tauri::State<'_, oauth_callback::OAuthLoopbackManager>,
+    session_id: String,
+) -> Result<oauth_callback::OAuthLoopbackCallback, String> {
+    let rx = state.take_receiver(&session_id)?;
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        rx.recv()
+            .map_err(|_| "Sign-in listener closed unexpectedly.".to_string())?
+    })
+    .await
+    .map_err(|e| format!("Sign-in wait failed: {e}"))?;
+    state.clear_if_current(&session_id);
+    res
+}
+
+#[tauri::command]
+fn oauth_loopback_cancel(
+    state: tauri::State<'_, oauth_callback::OAuthLoopbackManager>,
+    session_id: String,
+) -> Result<(), String> {
+    state.cancel(&session_id);
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run(driver_script: Option<String>) {
     let script = driver_script.map(std::sync::Arc::new);
     tauri::Builder::default()
         .manage(SyncCoordinator::default())
+        .manage(oauth_callback::OAuthLoopbackManager::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .on_page_load(move |win, payload| {
@@ -1175,6 +1220,9 @@ pub fn run(driver_script: Option<String>) {
         .invoke_handler(tauri::generate_handler![
             acquire_sync_coordinator,
             release_sync_coordinator,
+            oauth_loopback_start,
+            oauth_loopback_wait,
+            oauth_loopback_cancel,
             lan_server_status,
             lan_server_start,
             lan_server_stop,
@@ -1193,6 +1241,7 @@ pub fn run(driver_script: Option<String>) {
             get_bills_report_data,
             upsert_item,
             set_item_active,
+            queue_local_item,
             import_items,
             adjust_stock,
             create_bill,

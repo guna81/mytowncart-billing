@@ -93,13 +93,14 @@ export class Http {
     return { headers, usedToken };
   }
 
-  async json<T>(method: string, path: string, body?: unknown, reqOpts?: { auth?: boolean }): Promise<T> {
+  async json<T>(method: string, path: string, body?: unknown, reqOpts?: { auth?: boolean; accessToken?: string }): Promise<T> {
     const auth = reqOpts?.auth ?? true;
     const send = async () => {
       const { headers, usedToken } = this.headers(
         body === undefined ? undefined : { "Content-Type": "application/json" },
-        auth,
+        auth && reqOpts?.accessToken === undefined,
       );
+      if (reqOpts?.accessToken !== undefined) headers.Authorization = `Bearer ${reqOpts.accessToken}`;
       let response: Response;
       try {
         response = await this.opts.fetch(this.url(path), {
@@ -119,7 +120,7 @@ export class Http {
 
     const first = await send();
     let { response } = first;
-    if (auth && response.status === 401 && this.opts.onUnauthorized) {
+    if (auth && reqOpts?.accessToken === undefined && response.status === 401 && this.opts.onUnauthorized) {
       if (await this.opts.onUnauthorized(first.usedToken)) {
         ({ response } = await send());
       }

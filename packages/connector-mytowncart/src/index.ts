@@ -25,6 +25,9 @@ export interface MarketplaceProfile {
   sellerId: string;
   sellerName: string;
   sellerIsApproved: boolean;
+  sellerPhone?: string;
+  sellerAddress?: string;
+  sellerImageUrl?: string | null;
   limits: { minPollIntervalSeconds: number; bulkMaxItems: number; imageMaxBytes: number };
   /** Server-enforced minimum app version; show "update required" if higher. */
   minBillingAppVersion: string;
@@ -67,7 +70,10 @@ export interface PublishItem {
   stockUnits: number;
   barcode: string | null;
   categoryId: string;
-  isActive: boolean;
+  isActive?: boolean;
+  /** Catalog sync may update this existing link without publishing it. */
+  existingLink?: { productId: string; variantId: string | null };
+  createHidden?: boolean;
   /** Skipped by the server when unchanged since last publish. */
   contentHash: string;
   description?: string;
@@ -80,7 +86,7 @@ export interface PublishItem {
    * `variantGroups` option on, all items sharing a `group.id` are sent as ONE
    * marketplace product with a variant each; otherwise each is its own product.
    */
-  group?: { id: string; name: string; options: Record<string, string> };
+  group?: { id: string; name: string; options: Record<string, string>; existing?: boolean };
 }
 
 export interface UpsertResult {
@@ -175,14 +181,22 @@ export interface StockPull {
 }
 
 export interface RemoteItem {
+  variantGroup?: string;
+  variantOptions?: Record<string, string>;
   externalId: string;
   productId: string;
   variantId: string;
   stockUnits: number;
   pricePaise: number;
+  /** MRP ("old price") on MyTownCart; 0 when unset. */
+  mrpPaise?: number;
+  /** Barcode on MyTownCart; empty when unset. */
+  barcode?: string;
   isActive: boolean;
   /** Product name on MyTownCart; absent from older connectors. */
   name?: string;
+  /** Category name on MyTownCart; absent from older connectors. */
+  categoryName?: string;
   /** Description as rich-text HTML; absent when the server doesn't return it yet. */
   description?: string;
   /** Main photo: an object, null when there is none, undefined on an older server. */
@@ -196,6 +210,8 @@ export interface PlatformProduct {
   name: string;
   categoryName: string;
   pricePaise: number;
+  mrpPaise?: number;
+  barcode?: string;
   stockUnits: number;
   isActive: boolean;
   /** Rich-text HTML description, when the server returns it. */
@@ -223,6 +239,7 @@ export interface AdoptResult {
 /** Persisted connection state; the secret itself lives in the OS keychain. */
 export interface ConnectionToken {
   token: string;
+  sellerId?: string;
   sellerName: string;
   sellerIsApproved: boolean;
   scopes: string[];
@@ -286,6 +303,7 @@ export interface MarketplaceConnector {
     externalId: string,
     file: Blob,
     isMain?: boolean,
+    options?: { preserveVisibility?: boolean },
   ): Promise<{ imageId?: string; isMain?: boolean; isActive?: boolean } | void>;
   deleteImage?(externalId: string, imageId?: string): Promise<void>;
   listImages?(externalId: string): Promise<RemoteProductImage[]>;
@@ -303,8 +321,10 @@ export interface MarketplaceConnector {
   listRemoteItems(): Promise<RemoteItem[]>;
   /** The seller's products created on MyTownCart itself, for a read-only list. */
   listPlatformProducts(): Promise<PlatformProduct[]>;
-  /** Link MyTownCart-only products to local items so later syncs update them. */
-  adoptProducts(entries: { productId: string; externalId: string }[]): Promise<AdoptResult[]>;
+  /** Link MyTownCart products to local items so later syncs update them. */
+  adoptProducts(
+    entries: { productId: string; externalId: string; variantId?: string }[],
+  ): Promise<AdoptResult[]>;
 }
 
 export { MyTownCartConnector, CLIENT_NAME, CONNECT_SCOPES, DEFAULT_API_BASE_URL, DEFAULT_WEB_BASE_URL, DEV_API_BASE_URL, DEV_WEB_BASE_URL, paiseToDecimal, decimalToPaise, scopeNames } from "./myTownCart";

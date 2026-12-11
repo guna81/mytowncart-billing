@@ -170,13 +170,3 @@ export async function idbCommitPatches(
   for (const [key, value] of kvPuts) kv.put(value, key);
   await waitTx(tx);
 }
-
-/** Removes everything this app stored in the browser (sign-out). */
-export async function idbClearAll(): Promise<void> {
-  const db = await open();
-  const tx = db.transaction([...ALL_STORES], "readwrite", { durability: "strict" } as IDBTransactionOptions);
-  for (const name of ALL_STORES) {
-    tx.objectStore(name).clear();
-  }
-  await waitTx(tx);
-}

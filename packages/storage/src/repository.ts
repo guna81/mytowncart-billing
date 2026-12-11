@@ -134,6 +134,9 @@ export interface BillingRepository {
     marketplaceCategoryIds: ReadonlyMap<number, string>,
   ): Promise<void>;
 
+  /** Queue an existing local item for hidden marketplace creation. */
+  queueLocalItem(itemId: number): Promise<void>;
+
   /** B2/D9: attach a photo to an item (replaces any previous one). */
   setItemPhoto(itemId: number, bytes: Uint8Array, imageHash: string): Promise<void>;
   clearItemPhoto(itemId: number): Promise<void>;

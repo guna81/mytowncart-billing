@@ -50,7 +50,7 @@ pub fn apply_reconcile_fixes(conn: &mut Connection, fixes: &[ReconcileFixPayload
     for fix in fixes {
         let exists: i64 = tx
             .query_row(
-                "SELECT COUNT(*) FROM items WHERE id = ?1 AND (remote_product_id = ?2 OR ('itm_' || id) = ?2)",
+                "SELECT COUNT(*) FROM items WHERE id = ?1 AND (COALESCE(marketplace_external_id, 'itm_' || id) = ?2 OR (marketplace_external_id IS NULL AND remote_product_id = ?2))",
                 rusqlite::params![fix.item_id, fix.external_id],
                 |r| r.get(0),
             )
@@ -142,7 +142,7 @@ mod tests {
     fn setup() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
-            "CREATE TABLE items (id INTEGER PRIMARY KEY, remote_product_id TEXT, remote_variant_id TEXT,
+            "CREATE TABLE items (id INTEGER PRIMARY KEY, marketplace_external_id TEXT, remote_product_id TEXT, remote_variant_id TEXT,
              content_hash TEXT, remote_hash TEXT, publish_state TEXT, price_paise INTEGER, stock_milli INTEGER, is_active INTEGER);
              CREATE TABLE stock_movements (item_id INTEGER, delta_milli INTEGER, reason TEXT, ref_type TEXT, ref_id TEXT, created_at TEXT);
              CREATE TABLE outbox (status TEXT NOT NULL, payload_json TEXT DEFAULT '{\"externalId\":\"itm_1\"}');
@@ -195,11 +195,11 @@ mod tests {
         let path = dir.path().join("billing.db");
         let mut lan = Connection::open(&path).unwrap();
         lan.execute_batch(
-            "CREATE TABLE items (id INTEGER PRIMARY KEY, remote_product_id TEXT, stock_milli INTEGER);
+            "CREATE TABLE items (id INTEGER PRIMARY KEY, marketplace_external_id TEXT, remote_product_id TEXT, stock_milli INTEGER);
              CREATE TABLE stock_movements (item_id INTEGER, delta_milli INTEGER, reason TEXT, ref_type TEXT, ref_id TEXT, created_at TEXT);
              CREATE TABLE outbox (status TEXT NOT NULL, payload_json TEXT DEFAULT '{\"externalId\":\"itm_1\"}');
              CREATE TABLE stock_reconciliations (external_id TEXT, status TEXT);
-             INSERT INTO items VALUES (1, NULL, 2000);"
+             INSERT INTO items (id, stock_milli) VALUES (1, 2000);"
         ).unwrap();
         let tx = lan.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
         tx.execute("INSERT INTO outbox(status) VALUES ('pending')", []).unwrap();

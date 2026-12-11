@@ -126,8 +126,8 @@ let retryNotBefore = 0;
 let onSignedOut: (() => void) | null = null;
 
 /** Back up now. Resolves true on success; never throws. */
-export function backupNow(persisted: PersistedRepository): Promise<boolean> {
-  if (running) return running;
+export function backupNow(persisted: PersistedRepository, verifyUpload = false): Promise<boolean> {
+  if (running) return verifyUpload ? running.then(() => backupNow(persisted, true)) : running;
   const runBody = async (): Promise<boolean> => {
     lastAttemptAt = Date.now();
     setStatus({ running: true });
@@ -147,11 +147,14 @@ export function backupNow(persisted: PersistedRepository): Promise<boolean> {
       try {
         const now = new Date();
         const sealed = await sealState(structuredClone(persisted.memory.exportState()), key, now);
-        await getConnector().uploadBackup(sealed, {
+        const uploaded = await getConnector().uploadBackup(sealed, {
           appVersion: APP_VERSION,
           schemaVersion: WEB_BACKUP_SCHEMA,
           cryptoParams: { format: WEB_BACKUP_FORMAT, cipher: "aes-256-gcm", kdf: "hkdf-sha-256", compression: "gzip" },
         });
+        if (verifyUpload && !(await downloadAndOpen(uploaded.id, key)).ok) {
+          throw new Error("Billing could not open the uploaded backup.");
+        }
         const iso = now.toISOString();
         await idbSet(LAST_SUCCESS_KEY, iso);
         if (!changedDuringRun.value) await idbSet(PENDING_KEY, false);
@@ -178,11 +181,11 @@ export function backupNow(persisted: PersistedRepository): Promise<boolean> {
   running = (async () => {
     const locks = (typeof navigator !== "undefined" ? navigator.locks : undefined) as LockManager | undefined;
     if (!locks) return runBody();
-    return locks.request(BACKUP_LOCK_NAME, { ifAvailable: true }, async (lock) => {
+    return locks.request(BACKUP_LOCK_NAME, { ifAvailable: !verifyUpload }, async (lock) => {
       if (!lock) {
         // Another tab is already uploading a backup right now.
         running = null;
-        return true;
+        return false;
       }
       return runBody();
     });

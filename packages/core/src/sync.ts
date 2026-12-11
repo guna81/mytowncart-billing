@@ -80,6 +80,7 @@ export interface ReconcileRow {
 }
 
 export interface ReconcileInput {
+  marketplaceExternalId?: string | null;
   itemId: number;
   name: string;
   stockMilli: number;
@@ -107,7 +108,7 @@ export function reconcile(
   const rows: ReconcileRow[] = [];
   for (const item of local) {
     if (item.remoteProductId === null) continue;
-    const externalId = externalIdOf(item.itemId);
+    const externalId = externalIdOf(item.itemId, item.marketplaceExternalId);
     const remoteItem = remote.get(externalId);
     if (!remoteItem) {
       rows.push({

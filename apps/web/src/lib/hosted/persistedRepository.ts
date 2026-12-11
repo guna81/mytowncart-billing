@@ -65,7 +65,7 @@ export interface RecordStorage {
 }
 
 export interface PersistedRepository {
-  repo: BillingRepository;
+  repo: BillingRepository & Pick<MemoryRepository, "assignIdsToUnpublishedItems">;
   memory: MemoryRepository;
   /** Resolves once every in-flight mutation in this tab is committed to IndexedDB. */
   flush(): Promise<void>;
@@ -366,7 +366,7 @@ export function persistRecordRepository(
           return result;
         });
     },
-  }) as unknown as BillingRepository;
+  });
 
   return {
     repo,
@@ -417,8 +417,8 @@ export async function migrateLegacyBlobIfNeeded(storage: RecordStorage): Promise
 export async function openPersistedRepository(): Promise<PersistedRepository> {
   const storage = createIdbRecordStorage();
   await migrateLegacyBlobIfNeeded(storage);
-  const persisted = persistRecordRepository(new MemoryRepository(), storage, { broadcast: true });
-  await persisted.sync();
+  const persisted = persistRecordRepository(new MemoryRepository(true), storage, { broadcast: true });
+  await persisted.repo.assignIdsToUnpublishedItems();
   return persisted;
 }
 

@@ -104,12 +104,12 @@ describe("keyForBackup", () => {
     expect(await keyMode()).toBe("private");
   });
 
-  it("still backs up when key storage is unavailable, and retries next time", async () => {
+  it("refuses to upload an unescrowed managed backup when key storage is unavailable, and succeeds once escrow recovers", async () => {
     localText = formatRecoveryKey(key(1));
     connector.putBackupKey.mockRejectedValue(new MarketplaceError("key_escrow_unavailable", "x", 503));
-    expect(await keyForBackup()).toEqual(key(1));
+    await expect(keyForBackup()).rejects.toMatchObject({ code: "key_escrow_unavailable" });
     connector.putBackupKey.mockResolvedValue();
-    await keyForBackup();
+    expect(await keyForBackup()).toEqual(key(1));
     expect(connector.putBackupKey).toHaveBeenCalledTimes(2);
   });
 

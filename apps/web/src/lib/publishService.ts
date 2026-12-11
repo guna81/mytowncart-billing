@@ -53,6 +53,7 @@ export function toPlanInputs(
     photoPath: item.photoPath,
     marketplaceCategoryId: item.categoryId === null ? null : (mapped.get(item.categoryId) ?? null),
     lastPublishedHash: item.contentHash,
+    marketplaceExternalId: item.marketplaceExternalId ?? null,
     description: toWireHtml(item.description ?? ""),
     brand: item.brand,
     customAttributes: item.customAttributes,
@@ -164,11 +165,15 @@ export async function publishCatalogItems(
     };
   }
 
+  const visibleAfterUpload = new Set<string>();
+  const byExternal = new Map(results.map((r) => [r.externalId, r]));
+
   // 4. Upload pending photos if enabled
   if (shouldUploadPhotos) {
     for (const r of plan.ready) {
       const item = itemsToPublish.find((i) => i.id === r.input.id);
-      if (!item) continue;
+      const result = byExternal.get(r.externalId);
+      if (!item || !result || result.status === "error") continue;
       try {
         const images = await repo.listItemImages(item.id);
         if (images.length > 0) {
@@ -183,7 +188,8 @@ export async function publishCatalogItems(
                   const blob = new Blob([photo.bytes as BlobPart], {
                     type: IMAGE_MIME[sniffImage(photo.bytes) ?? "jpeg"],
                   });
-                  await connector.uploadImage(r.externalId, blob, img.isMain);
+                  const uploaded = await connector.uploadImage(r.externalId, blob, img.isMain);
+                  if (uploaded?.isActive) visibleAfterUpload.add(r.externalId);
                   await repo.recordImageUploads([
                     {
                       itemId: item.id,
@@ -207,7 +213,8 @@ export async function publishCatalogItems(
             const blob = new Blob([photo.bytes as BlobPart], {
               type: IMAGE_MIME[sniffImage(photo.bytes) ?? "jpeg"],
             });
-            await connector.uploadImage(r.externalId, blob, !item.imageUploadedAt);
+            const uploaded = await connector.uploadImage(r.externalId, blob, true);
+            if (uploaded?.isActive) visibleAfterUpload.add(r.externalId);
             await repo.recordImageUploads([
               {
                 itemId: item.id,
@@ -224,10 +231,9 @@ export async function publishCatalogItems(
   }
 
   // 5. Calculate outcomes and save
-  const byExternal = new Map(results.map((r) => [r.externalId, r]));
   const outcomes: PublishOutcome[] = plan.ready.map((r) => {
     const result = byExternal.get(r.externalId);
-    const state = result ? stateForResult(result, sellerIsApproved) : "error";
+    const state = result ? stateForResult({ ...result, visible: result.visible || visibleAfterUpload.has(r.externalId) }, sellerIsApproved) : "error";
     return {
       itemId: r.input.id,
       state,
@@ -242,7 +248,8 @@ export async function publishCatalogItems(
       c.marketplaceCategoryId === null ? [] : [[c.id, c.marketplaceCategoryId] as const],
     ),
   );
-  await repo.recordPublish(outcomes, mappings);
+  const linkedIds = new Set(itemsToPublish.filter((item) => item.remoteProductId !== null).map((item) => item.id));
+  await repo.recordPublish(outcomes.filter((outcome) => outcome.state !== "error" || !linkedIds.has(outcome.itemId)), mappings);
 
   const successfulCount = outcomes.filter((o) => o.state !== "error").length;
   const failedUpsertCount = outcomes.filter((o) => o.state === "error").length;

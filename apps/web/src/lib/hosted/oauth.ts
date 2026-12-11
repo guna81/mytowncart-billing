@@ -16,12 +16,12 @@
  */
 import { scopeNames, type Scope } from "@mytowncart-billing/connector-mytowncart";
 
-import { clearConnection, loadConnection, saveConnection } from "../connection";
+import { bindCatalogShop, loadConnection, saveConnection } from "../connection";
 import { getConnector, MARKETPLACE_API_URL } from "../marketplace";
 import { idbGet, idbSet } from "./idb";
 import { HOSTED_CLIENT_NAME } from "./mode";
 import type { PersistedRepository } from "./persistedRepository";
-import { dataOwner, setDataOwner } from "./session";
+import { dataOwner } from "./session";
 import { broadcastTabEvent } from "./tabSync";
 
 const OAUTH_SCOPES: readonly Scope[] = ["catalog", "stock", "orders", "backups"];
@@ -243,35 +243,24 @@ async function runFinishHostedOAuthCallback(
   }
 
   const expiresAt = Date.now() + tokenRes.expiresIn * 1000;
-  await saveConnection({
+  const me = await connector.me(tokenRes.accessToken);
+  const token = {
     token: tokenRes.accessToken,
-    sellerName: "",
-    sellerIsApproved: false,
-    scopes: tokenRes.scopes,
-    refreshToken: tokenRes.refreshToken,
-    expiresAt,
-    clientId: pending.clientId,
-  });
-
-  const me = await connector.me();
-  const owner = await dataOwner();
-  const hasData = persisted ? !(await persisted.isEmpty()) : false;
-  if (owner && owner !== me.sellerId && hasData) {
-    // Never back one shop's bills up into another seller's account.
-    await clearConnection();
-    return { ok: false, otherShop: true };
-  }
-
-  await saveConnection({
-    token: tokenRes.accessToken,
+    sellerId: me.sellerId,
     sellerName: me.sellerName,
     sellerIsApproved: me.sellerIsApproved,
     scopes: tokenRes.scopes,
     refreshToken: tokenRes.refreshToken,
     expiresAt,
     clientId: pending.clientId,
-  });
-  await setDataOwner(me.sellerId);
+  };
+  const owner = await dataOwner();
+  const catalogOwner = await persisted?.repo.getAppSetting("catalog.seller");
+  if ((owner && owner !== me.sellerId) || (catalogOwner && catalogOwner !== me.sellerId)) {
+    return { ok: false, otherShop: true };
+  }
+  await bindCatalogShop(me.sellerId);
+  await saveConnection(token);
   broadcastTabEvent({ type: "signed_in" });
   return { ok: true };
 }
@@ -298,7 +287,7 @@ async function runWithRefreshLock(fn: () => Promise<boolean>): Promise<boolean> 
  */
 export async function refreshHostedToken(failedToken: string | null): Promise<boolean> {
   return runWithRefreshLock(async () => {
-    const stored = await loadConnection({ force: true });
+    const stored = await loadConnection({ force: true, sameShop: true });
     if (!stored) return false;
     // Another tab already rotated the token while we were waiting.
     if (
@@ -314,15 +303,15 @@ export async function refreshHostedToken(failedToken: string | null): Promise<bo
         clientId: stored.clientId,
         refreshToken: stored.refreshToken,
       });
-      await saveConnection({
+      const saved = await saveConnection({
         ...stored,
         token: next.accessToken,
         refreshToken: next.refreshToken ?? stored.refreshToken,
         expiresAt: Date.now() + next.expiresIn * 1000,
         scopes: next.scopes.length > 0 ? next.scopes : stored.scopes,
-      });
-      broadcastTabEvent({ type: "token_refreshed" });
-      return true;
+      }, stored.token);
+      if (saved) broadcastTabEvent({ type: "token_refreshed" });
+      return saved;
     } catch {
       return false;
     }

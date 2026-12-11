@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import {
@@ -10,13 +10,13 @@ import {
   parseItemsCsv,
   type CsvRowError,
 } from "@mytowncart-billing/core";
-import type { Category, Item } from "@mytowncart-billing/storage";
+import type { Item } from "@mytowncart-billing/storage";
 import { EmptyState, PageHeader } from "../components/ui";
-import { t, type I18nKey } from "../i18n";
-import { setAutoSyncSetting, triggerImmediateSync } from "../lib/autoSync";
-import { currentToken } from "../lib/connection";
-import { getItemPublishStatus } from "../lib/publishService";
-import { getRepository } from "../lib/repository";
+import { t } from "../i18n";
+import { SYNC_LAST_KEY, triggerImmediateSync } from "../lib/autoSync";
+import { isMarketplaceSignedIn, subscribeToMarketplaceSession } from "../lib/connection";
+import { getRepository, isLanServer } from "../lib/repository";
+import { useIsOwner } from "../lib/roles";
 import { confirmAction } from "../lib/shell";
 import { effectiveLowStockThreshold } from "../lib/stockAlerts";
 import { useAppStore } from "../store/appStore";
@@ -71,10 +71,8 @@ export function ItemsScreen() {
   const profile = useAppStore((s) => s.profile);
   const dataVersion = useAppStore((s) => s.dataVersion);
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
-  const autoSyncEnabled = useAppStore((s) => s.autoSyncEnabled);
 
   const [items, setItems] = useState<Item[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
   const [statusFilter, setStatusFilter] = useState<"active" | "archived" | "all">("active");
 
   const [search, setSearch] = useState("");
@@ -84,7 +82,25 @@ export function ItemsScreen() {
   const [importErrors, setImportErrors] = useState<CsvRowError[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const isConnected = currentToken() !== null;
+  const isConnected = useSyncExternalStore(subscribeToMarketplaceSession, isMarketplaceSignedIn);
+  const canSendItem = useIsOwner() && isConnected && !isLanServer();
+  const [sendingItem, setSendingItem] = useState<number | null>(null);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [draftProblems, setDraftProblems] = useState<Record<number, string>>({});
+
+  const sendLocalItem = async (item: Item) => {
+    setSendError(null);
+    setSendingItem(item.id);
+    try {
+      await getRepository().queueLocalItem(item.id);
+      bumpDataVersion();
+      triggerImmediateSync(true);
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSendingItem(null);
+    }
+  };
 
   const refresh = useCallback(async () => {
     const repo = getRepository();
@@ -96,12 +112,14 @@ export function ItemsScreen() {
     if (statusFilter === "all") {
       filter.activeOnly = false;
     }
-    const [fetchedItems, fetchedCats] = await Promise.all([
-      repo.listItems(filter),
-      repo.listCategories(),
-    ]);
-    setItems(fetchedItems);
-    setCategories(fetchedCats);
+    setItems(await repo.listItems(filter));
+    try {
+      const saved = await repo.getAppSetting(SYNC_LAST_KEY);
+      const issues = saved ? JSON.parse(saved).outcome?.draftProblems : undefined;
+      setDraftProblems(issues && typeof issues === "object" ? issues : {});
+    } catch {
+      setDraftProblems({});
+    }
   }, [search, statusFilter]);
 
   const onToggleArchive = async (item: Item) => {
@@ -115,7 +133,7 @@ export function ItemsScreen() {
     try {
       await getRepository().setItemActive(item.id, !isArchiving);
       bumpDataVersion();
-      triggerImmediateSync();
+      triggerImmediateSync(true);
       setScanNotice(null);
       setImportMsg(
         isArchiving
@@ -133,11 +151,6 @@ export function ItemsScreen() {
   }, [refresh, dataVersion]);
 
   const threshold = effectiveLowStockThreshold(profile);
-
-  const categoryMap = useMemo(
-    () => new Map(categories.map((c) => [c.id, c.marketplaceCategoryId])),
-    [categories],
-  );
 
   const onImportFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const input = e.target;
@@ -174,6 +187,7 @@ export function ItemsScreen() {
       });
     }
     const outcomes = await repo.importItems(inputs);
+    triggerImmediateSync(true);
     const ok = outcomes.filter((o) => o.ok).length;
     const failed = outcomes.filter((o) => !o.ok);
     const rowErrors: CsvRowError[] = [
@@ -229,6 +243,7 @@ export function ItemsScreen() {
 
   return (
     <div>
+      {sendError && <p role="alert" className="rounded border border-red-200 p-3 text-sm text-red-700">{sendError}</p>}
       <PageHeader
         title={t("items.title")}
         actions={
@@ -241,27 +256,6 @@ export function ItemsScreen() {
               data-testid="items-import-file"
               onChange={(e) => void onImportFile(e)}
             />
-            {isConnected ? (
-              <button
-                type="button"
-                onClick={() => void setAutoSyncSetting(!autoSyncEnabled)}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold shadow-xs border transition-colors ${
-                  autoSyncEnabled
-                    ? "bg-green-50 border-green-200 text-green-700 hover:bg-green-100"
-                    : "bg-amber-50 border-amber-200 text-amber-700 hover:bg-amber-100"
-                }`}
-                data-testid="items-auto-sync-status"
-                title={autoSyncEnabled ? t("sync.auto_on_hint") : t("sync.auto_off_hint")}
-              >
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    autoSyncEnabled ? "bg-green-500 animate-pulse" : "bg-amber-500"
-                  }`}
-                />
-                {autoSyncEnabled ? t("items.auto_sync_on") : t("items.auto_sync_off")}
-              </button>
-            ) : null}
-
             <button
               type="button"
               className="rounded-md border border-gray-300 bg-white px-3.5 py-1.5 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50"
@@ -425,8 +419,6 @@ export function ItemsScreen() {
           </thead>
           <tbody>
             {items.map((item) => {
-              const mCategoryId = item.categoryId ? categoryMap.get(item.categoryId) ?? null : null;
-              const statusInfo = getItemPublishStatus(item, Boolean(mCategoryId), mCategoryId);
 
               return (
                 <tr
@@ -472,37 +464,15 @@ export function ItemsScreen() {
                     <td className="px-3 py-2 text-center">
                       <span
                         data-testid={`item-status-${item.id}`}
-                        className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium border ${
-                          statusInfo.status === "live"
-                            ? "bg-green-50 border-green-200 text-green-700"
-                            : statusInfo.status === "hidden"
-                              ? "bg-amber-50 border-amber-200 text-amber-700"
-                              : statusInfo.status === "changed"
-                                ? "bg-blue-50 border-blue-200 text-blue-700"
-                                : statusInfo.status === "blocked"
-                                  ? "bg-amber-50 border-amber-200 text-amber-800"
-                                  : statusInfo.status === "error"
-                                    ? "bg-red-50 border-red-200 text-red-700"
-                                    : "bg-gray-50 border-gray-200 text-gray-600"
-                        }`}
-                        title={
-                          statusInfo.reason
-                            ? t(`mtc.blocked.${statusInfo.reason}` as I18nKey)
-                            : undefined
-                        }
+                        className="inline-flex items-center rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-xs font-medium text-gray-700"
                       >
-                        {statusInfo.status === "live"
-                          ? t("items.status.live")
-                          : statusInfo.status === "hidden"
-                            ? t("items.status.hidden")
-                            : statusInfo.status === "changed"
-                              ? t("items.status.changed")
-                              : statusInfo.status === "blocked"
-                                ? t("items.status.blocked")
-                                : statusInfo.status === "error"
-                                  ? t("mtc.state.error")
-                                  : t("items.status.not_published")}
+                        {item.publishState === "queued" ? t("items.status.pending")
+                          : item.publishState === "live" ? t("items.status.live")
+                          : item.publishState === "local_only" ? t("items.status.local") : t("items.status.hidden")}
                       </span>
+                      {item.publishState === "queued" && typeof draftProblems[item.id] === "string" && (
+                        <p className="mt-1 text-xs text-amber-800">{draftProblems[item.id]}</p>
+                      )}
                     </td>
                   ) : null}
                   <td className="px-3 py-2">
@@ -513,6 +483,20 @@ export function ItemsScreen() {
                       >
                         {t("common.edit")}
                       </Link>
+                      {canSendItem && item.isActive && item.publishState === "local_only" && !item.variantGroup && (
+                        <button type="button" disabled={sendingItem !== null}
+                          className="text-sm font-medium text-blue-600 hover:underline"
+                          title={t("items.publish_hint")}
+                          onClick={() => void sendLocalItem(item)}
+                          data-testid={`item-publish-${item.id}`}>
+                          {t("items.send_marketplace")}
+                        </button>
+                      )}
+                      {canSendItem && item.isActive && item.publishState === "queued" && (
+                        <Link to="/mytowncart" className="text-sm text-blue-600 hover:underline">
+                          {t("items.review_marketplace")}
+                        </Link>
+                      )}
                       <button
                         type="button"
                         onClick={() => void onToggleArchive(item)}

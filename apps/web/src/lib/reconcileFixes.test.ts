@@ -5,6 +5,8 @@ import type { MarketplaceConnector, RemoteItem } from "@mytowncart-billing/conne
 import type { BillingRepository } from "@mytowncart-billing/storage";
 import { MemoryRepository } from "@mytowncart-billing/storage";
 import { MarketplaceError } from "@mytowncart-billing/connector-mytowncart";
+import { saveRemoteSeen } from "./remoteSeen";
+import { getReconcileReview, getReconcileSnapshot, refreshReconcileEvidence } from "./syncEngine";
 import { stockRecoveryConsentMatches, applyReconciliation, bootstrapStock, recoverStockReconciliations, recoverStockShortage, reconcileFixes, validateReconcileTargets } from "./reconcileFixes";
 
 const row = (kind: ReconcileRow["kind"], remoteValue: number | null): ReconcileRow => ({
@@ -143,6 +145,46 @@ describe("durable stock reconciliation active path", () => {
     expect(await repo.getAppSetting("sync.stock_bootstrap_required")).toBeNull();
     expect(await repo.getAppSetting("sync.stock_epoch")).toBe("epoch");
   });
+
+  it("prunes stale remote links when stockSnapshot returns 404 unknown_item and retries", async () => {
+    const { repo, itemId, connector, remote } = await fixture();
+    const deletedId = await repo.upsertItem({ name: "Deleted on MTC", barcode: "", categoryId: null, unitKind: "count", pricePaise: 100, mrpPaise: 100, taxRateBp: 0, openingStockMilli: 2000, isActive: true });
+    await repo.recordPublish([{ itemId: deletedId, state: "live", remoteProductId: "p-gone", remoteVariantId: "v-gone", contentHash: "h" }], new Map());
+    const requested: string[][] = [];
+    connector.listRemoteItems = async () => [{ externalId: remote.externalId, productId: "p-1", variantId: remote.variantId, stockUnits: 5, pricePaise: 1000, isActive: true, name: "Item" }];
+    connector.stockSnapshot = async (ids: string[]) => {
+      requested.push(ids);
+      if (ids.includes(`itm_${deletedId}`)) throw new MarketplaceError("unknown_item", "unknown_item", 404);
+      return { epoch: "epoch", watermark: 10, items: [{ ...remote, stockUnits: 5 }] };
+    };
+    await bootstrapStock(repo, connector, false);
+    expect(requested).toHaveLength(2);
+    expect(new Set(requested[0])).toEqual(new Set([`itm_${itemId}`, `itm_${deletedId}`]));
+    expect(requested[1]).toEqual([`itm_${itemId}`]);
+    expect(await repo.getAppSetting("sync.stock_bootstrap_required")).toBeNull();
+    expect(await repo.getAppSetting("sync.stock_epoch")).toBe("epoch");
+    const refreshed = (await repo.listItems({ activeOnly: false })).find((i) => i.id === deletedId);
+    expect(refreshed?.remoteProductId).toBeNull();
+    expect(refreshed?.publishState).toBe("local_only");
+  });
+
+  it("allows marketplace bootstrap even when local stock is fractional", async () => {
+    const { repo, itemId, connector, remote } = await fixture();
+    await repo.adjustStock(itemId, -500, "adjustment"); // 4.5 units locally
+    connector.stockSnapshot = async () => ({ epoch: "epoch", watermark: 10, items: [{ ...remote, stockUnits: 7 }] });
+    await bootstrapStock(repo, connector, true);
+    expect(await repo.getAppSetting("sync.stock_bootstrap_required")).toBeNull();
+    expect((await repo.listItems({ activeOnly: false }))[0]?.stockMilli).toBe(7000);
+  });
+
+  it("clears bootstrap flag cleanly when there are no linked items", async () => {
+    const repo = new MemoryRepository();
+    await repo.setAppSetting("sync.stock_bootstrap_required", "true");
+    const connector = { stockSnapshot: vi.fn() } as unknown as MarketplaceConnector;
+    await bootstrapStock(repo, connector, false);
+    expect(connector.stockSnapshot).not.toHaveBeenCalled();
+    expect(await repo.getAppSetting("sync.stock_bootstrap_required")).toBe("false");
+  });
 });
 
 describe("explicit shortage recovery", () => {
@@ -207,6 +249,58 @@ describe("reconciliation freshness", () => {
   it("accepts matching local and freshly read marketplace values", async () => {
     await expect(validateReconcileTargets(targets, repo(), connector([remote]))).resolves.toBeUndefined();
   });
+  it.each(["price", "stock", "bulk"])("uses marketplace values for an imported item (%s)", async (action) => {
+    const storage = new MemoryRepository();
+    const listing = { ...remote, externalId: "itm_47", pricePaise: 129900 };
+    const baseline = { externalId: listing.externalId, variantId: listing.variantId, epoch: "epoch", sequence: 10, revision: 3, generation: 1, stockUnits: 7 };
+    const itemId = await storage.upsertItem({
+      name: "Item", barcode: "", categoryId: null, unitKind: "count", pricePaise: 119900,
+      mrpPaise: 0, taxRateBp: 0, openingStockMilli: 7000, isActive: true,
+      marketplaceLink: { productId: listing.productId, visible: true, baseline },
+    });
+    await storage.adjustStock(itemId, -2000, "adjustment");
+    await saveRemoteSeen([{ ...listing, remoteHash: "129900:7:1" }], new Date(), storage);
+    const marketplace = {
+      listRemoteItems: async () => [listing],
+      stockSnapshot: async () => ({ epoch: "epoch", watermark: 10, items: [baseline] }),
+      stockReconciliation: async () => null,
+      reconcileStock: async (request: Parameters<MarketplaceConnector["reconcileStock"]>[0]) => ({
+        ...baseline, operationId: request.operationId, watermark: 11,
+        stockUnits: request.quantity, generation: 2, revision: 4,
+      }),
+    } as unknown as MarketplaceConnector;
+
+    const displayed = (await getReconcileSnapshot(storage)) ?? [];
+    expect(displayed.map((difference) => difference.kind)).toEqual(["stock", "price"]);
+    const selected = displayed.filter((difference) => action === "bulk" || difference.kind === action);
+    await validateReconcileTargets(selected, storage, marketplace, displayed);
+    await applyReconciliation(selected, true, storage, marketplace);
+
+    expect((await storage.listItems())[0]).toMatchObject({
+      stockMilli: action === "price" ? 5000 : 7000,
+      pricePaise: action === "stock" ? 119900 : 129900,
+    });
+  });
+  it("rejects a reused marketplace ID even when the displayed numbers still match", async () => {
+    const other = { ...remote, productId: "another-product" };
+    await expect(validateReconcileTargets(targets, repo(), connector([other]))).rejects.toThrow("points to a different listing");
+  });
+
+  it("refreshes the review and hides another product's price and stock", async () => {
+    const storage = new MemoryRepository();
+    const itemId = await storage.upsertItem({
+      name: "Item", barcode: "", categoryId: null, unitKind: "count", pricePaise: 100,
+      mrpPaise: 0, taxRateBp: 0, openingStockMilli: 5000, isActive: true,
+    });
+    await storage.recordPublish([{
+      itemId, state: "live", remoteProductId: remote.productId, remoteVariantId: remote.variantId, contentHash: null,
+    }], new Map());
+    const live = connector([{ ...remote, productId: "another-product" }, { ...remote, externalId: "itm_9" }]);
+    await refreshReconcileEvidence(storage, live);
+    expect(await getReconcileReview(storage)).toEqual({ rows: [], conflicts: ["Item"] });
+    expect((await storage.listItems())[0]).toMatchObject({ pricePaise: 100, stockMilli: 5000 });
+  });
+
   it("rejects changed marketplace values even in another field", async () => {
     await expect(validateReconcileTargets(targets, repo(), connector([{ ...remote, pricePaise: 101 }]))).rejects.toThrow("Sync now");
   });

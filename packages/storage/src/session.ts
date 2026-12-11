@@ -25,6 +25,7 @@ export const SESSION_GATED_COMMANDS: ReadonlySet<string> = new Set([
   "create_purchase",
   "upsert_item",
   "set_item_active",
+  "queue_local_item",
   "import_items",
   "delete_customer",
   "upsert_supplier",

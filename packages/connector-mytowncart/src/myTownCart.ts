@@ -106,7 +106,14 @@ interface CategoryPage extends Pagination {
 }
 
 interface MeResponse {
-  seller: { id: string; name: string; is_approved: boolean };
+  seller: {
+    id: string;
+    name: string;
+    is_approved: boolean;
+    phone?: string;
+    address?: string;
+    image_url?: string | null;
+  };
   scopes: string[];
   min_billing_app_version: string;
   limits: { bulk_max_items: number; image_max_bytes: number; min_poll_interval: number };
@@ -140,10 +147,15 @@ interface ProductPage extends Pagination {
       variant_id: string;
       external_id: string;
       price: string;
+      old_price?: string | null;
+      barcode?: string | null;
       stock: number;
       is_active: boolean;
+      options?: Record<string, string>;
     }[];
     price: string | null;
+    old_price?: string | null;
+    barcode?: string | null;
     stock: number | null;
     is_active: boolean;
     has_image: boolean;
@@ -296,6 +308,11 @@ export class MyTownCartConnector implements MarketplaceConnector {
   private readonly http: Http;
   private readonly sleep: (ms: number) => Promise<void>;
   private minted: ConnectionToken | null = null;
+  private stockDeviceId: string | null = null;
+
+  setStockDeviceId(id: string): void {
+    this.stockDeviceId = id;
+  }
 
   constructor(private readonly opts: MyTownCartOptions) {
     this.http = new Http({
@@ -445,12 +462,16 @@ export class MyTownCartConnector implements MarketplaceConnector {
     return minted;
   }
 
-  async me(): Promise<MarketplaceProfile> {
-    const me = await this.http.json<MeResponse>("GET", "/me/");
+  async me(accessToken?: string): Promise<MarketplaceProfile> {
+    const me = await this.http.json<MeResponse>("GET", "/me/", undefined,
+      accessToken === undefined ? undefined : { accessToken });
     return {
       sellerId: me.seller.id,
       sellerName: me.seller.name,
       sellerIsApproved: me.seller.is_approved,
+      ...(typeof me.seller.phone === "string" ? { sellerPhone: me.seller.phone } : {}),
+      ...(typeof me.seller.address === "string" ? { sellerAddress: me.seller.address } : {}),
+      ...(me.seller.image_url !== undefined ? { sellerImageUrl: me.seller.image_url } : {}),
       limits: {
         minPollIntervalSeconds: me.limits.min_poll_interval,
         bulkMaxItems: me.limits.bulk_max_items,
@@ -513,7 +534,9 @@ export class MyTownCartConnector implements MarketplaceConnector {
       external_id: first.group!.id,
       name: first.group!.name,
       category: first.categoryId,
-      is_active: members.some((m) => m.isActive),
+      ...(first.existingLink ? { expected_product_id: first.existingLink.productId } : {
+        is_active: members.some((m) => m.isActive),
+      }),
       ...(first.description ? { description: first.description } : {}),
       ...(first.brand ? { brand: first.brand } : {}),
       ...(first.customAttributes && Object.keys(first.customAttributes).length > 0
@@ -525,18 +548,19 @@ export class MyTownCartConnector implements MarketplaceConnector {
         ...(m.mrpPaise > m.pricePaise ? { old_price: paiseToDecimal(m.mrpPaise) } : {}),
         stock: m.stockUnits,
         ...(m.barcode ? { barcode: m.barcode } : {}),
-        is_active: m.isActive,
+        ...(m.existingLink ? { expected_variant_id: m.existingLink.variantId ?? undefined } : {
+          is_active: m.isActive,
+        }),
         options: m.group!.options,
       })),
     };
   }
 
   async upsertItems(items: PublishItem[]): Promise<UpsertResult[]> {
-    if (!this.opts.variantGroups || !items.some((i) => i.group)) return this.upsertPlain(items);
     const groups = new Map<string, PublishItem[]>();
     const plain: PublishItem[] = [];
     for (const item of items) {
-      if (!item.group) plain.push(item);
+      if (!item.group || (!item.group.existing && !this.opts.variantGroups)) plain.push(item);
       else groups.set(item.group.id, [...(groups.get(item.group.id) ?? []), item]);
     }
     const out = await this.upsertPlain(plain);
@@ -579,8 +603,12 @@ export class MyTownCartConnector implements MarketplaceConnector {
             ? { old_price: paiseToDecimal(item.mrpPaise) }
             : {}),
           stock: item.stockUnits,
+          ...(item.createHidden ? { create_hidden: true } : {}),
           ...(item.barcode ? { barcode: item.barcode } : {}),
-          is_active: item.isActive,
+          ...(item.existingLink ? {
+            expected_product_id: item.existingLink.productId,
+            expected_variant_id: item.existingLink.variantId ?? undefined,
+          } : { is_active: item.isActive }),
           ...(item.description
             ? { description: item.description }
             : item.clearDescription
@@ -611,12 +639,16 @@ export class MyTownCartConnector implements MarketplaceConnector {
     externalId: string,
     file: Blob,
     isMain = false,
+    options?: { preserveVisibility?: boolean },
   ): Promise<{ imageId: string; isMain: boolean; isActive: boolean }> {
     const res = await this.http.upload<{ image_id: string; is_main: boolean; is_active: boolean }>(
       `/products/${encodeURIComponent(externalId)}/images/`,
       file,
       `${externalId}.jpg`,
-      isMain ? { is_main: "true" } : undefined,
+      {
+        ...(isMain ? { is_main: "true" } : {}),
+        ...(options?.preserveVisibility ? { preserve_visibility: "true" } : {}),
+      },
     );
     return {
       imageId: res?.image_id,
@@ -644,6 +676,7 @@ export class MyTownCartConnector implements MarketplaceConnector {
 
   async pushStock(moves: StockPush[]): Promise<StockPushResult[]> {
     const body = await this.http.json<StockPushResponse>("POST", "/stock/", {
+      ...(this.stockDeviceId ? { device_id: this.stockDeviceId } : {}),
       movements: moves.map((m) => ({
         external_id: m.externalId,
         delta: m.deltaUnits,
@@ -705,9 +738,10 @@ export class MyTownCartConnector implements MarketplaceConnector {
     const continuationQs = opts.continuation === undefined ? "" : `&continuation=${encodeURIComponent(opts.continuation)}`;
     const epochQs = `&epoch=${encodeURIComponent(opts.epoch)}`;
     const untilQs = opts.until === undefined ? "" : `&until=${opts.until}`;
+    const deviceQs = this.stockDeviceId ? `&device_id=${encodeURIComponent(this.stockDeviceId)}` : "";
     const body = await this.http.json<StockFeedResponse>(
       "GET",
-      `/stock/?cursor=${cursor}&limit=500${forceQs}${continuationQs}${epochQs}${untilQs}`,
+      `/stock/?cursor=${cursor}&limit=500${forceQs}${continuationQs}${epochQs}${untilQs}${deviceQs}`,
     );
     if (body.epoch !== opts.epoch || body.watermark === undefined) {
       throw new MarketplaceError("invalid_response", "Stock feed epoch or watermark is missing or changed.", 502);
@@ -757,24 +791,33 @@ export class MyTownCartConnector implements MarketplaceConnector {
           for (const v of linked) {
             out.push({
               externalId: v.external_id,
+              variantGroup: p.external_id,
+              variantOptions: v.options ?? {},
               productId: p.product_id,
               variantId: v.variant_id,
               stockUnits: v.stock,
               pricePaise: decimalToPaise(v.price) ?? 0,
+              mrpPaise: decimalToPaise(v.old_price ?? null) ?? 0,
+              barcode: v.barcode ?? "",
               isActive: p.is_active && v.is_active,
               name: p.name ?? "",
+              categoryName: p.category_name ?? "",
             });
           }
           continue;
         }
+        if (!p.external_id) continue;
         out.push({
           externalId: p.external_id,
           productId: p.product_id,
           variantId: p.variant_id,
           stockUnits: p.stock ?? 0,
           pricePaise: decimalToPaise(p.price) ?? 0,
+          mrpPaise: decimalToPaise(p.old_price ?? null) ?? 0,
+          barcode: p.barcode ?? "",
           isActive: p.is_active,
           name: p.name ?? "",
+          categoryName: p.category_name ?? "",
           ...(p.description === undefined ? {} : { description: p.description }),
           ...(p.main_image === undefined
             ? {}
@@ -812,6 +855,8 @@ export class MyTownCartConnector implements MarketplaceConnector {
           name: p.name ?? "",
           categoryName: p.category_name ?? "",
           pricePaise: decimalToPaise(p.price) ?? 0,
+          mrpPaise: decimalToPaise(p.old_price ?? null) ?? 0,
+          barcode: p.barcode ?? "",
           stockUnits: p.stock ?? 0,
           isActive: p.is_active,
           ...(p.description === undefined ? {} : { description: p.description }),
@@ -824,13 +869,14 @@ export class MyTownCartConnector implements MarketplaceConnector {
   }
 
   async adoptProducts(
-    entries: { productId: string; externalId: string }[],
+    entries: { productId: string; externalId: string; variantId?: string }[],
   ): Promise<AdoptResult[]> {
     const out: AdoptResult[] = [];
     for (let i = 0; i < entries.length; i += 100) {
       const body = await this.http.json<AdoptResponse>("POST", "/products/adopt/", {
         items: entries.slice(i, i + 100).map((e) => ({
           product_id: e.productId,
+          ...(e.variantId ? { variant_id: e.variantId } : {}),
           external_id: e.externalId,
         })),
       });

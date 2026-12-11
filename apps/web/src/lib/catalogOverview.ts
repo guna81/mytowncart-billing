@@ -50,12 +50,14 @@ export function classifyCatalogOverview(
     // this item may already exist remotely and must not be offered as new.
     if (!item.remoteProductId && !item.remoteVariantId && item.contentHash === null) return { item, status: "ready" };
     if (!item.remoteProductId && !item.remoteVariantId) return { item, status: "unknown" };
+    const remote = remoteSeen?.get(planned.externalId);
+    const hidden = remote ? remote.remoteHash.split(":")[2] === "0" : item.publishState === "hidden";
+    if (hidden && item.imageHash) return { item, status: "ready" };
 
     const reasons: CatalogChangeReason[] = [];
     if (item.contentHash !== planned.hash) reasons.push("content_changed");
     if (pending.has(planned.externalId)) reasons.push("pending_outbox");
     if (remoteSeen !== null) {
-      const remote = remoteSeen.get(planned.externalId);
       if (!remote) {
         reasons.push("missing_remote");
       } else {

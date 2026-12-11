@@ -10,7 +10,7 @@
 //! Invoice numbers are allocated inside the bill-save transaction under
 //! BEGIN IMMEDIATE so they are sequential and gap-free per financial year.
 
-use rusqlite::{types::Value, Connection, TransactionBehavior};
+use rusqlite::{types::Value, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 pub type RepoResult<T> = Result<T, String>;
@@ -352,9 +352,19 @@ pub fn list_customer_payments(conn: &Connection, customer_id: i64) -> RepoResult
 // Items.
 // ---------------------------------------------------------------------------
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceItemLink {
+    pub product_id: String,
+    pub visible: bool,
+    pub baseline: crate::stock_protocol::StockProtocolState,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemPayload {
+    #[serde(default)]
+    pub marketplace_link: Option<MarketplaceItemLink>,
     pub id: Option<i64>,
     pub name: String,
     pub barcode: String,
@@ -429,12 +439,31 @@ fn upsert_item_inner(conn: &Connection, p: &ItemPayload) -> RepoResult<i64> {
             Ok(id)
         }
         None => {
+            let link = p.marketplace_link.as_ref();
+            if let Some(link) = link {
+                crate::stock_protocol::valid(&link.baseline)?;
+                if link.baseline.stock_units.checked_mul(1000) != Some(p.opening_stock_milli) {
+                    return Err("Marketplace opening stock differs from its baseline".into());
+                }
+                let existing: Option<i64> = conn.query_row(
+                    "SELECT id FROM items WHERE COALESCE(marketplace_external_id, 'itm_' || id) = ?1
+                     AND remote_product_id = ?2 AND remote_variant_id IS ?3",
+                    rusqlite::params![link.baseline.external_id, link.product_id, link.baseline.variant_id],
+                    |r| r.get(0),
+                ).optional().map_err(err)?;
+                if let Some(id) = existing {
+                    return Ok(id);
+                }
+            }
             // A non-empty barcode that already exists updates that item —
             // re-importing a CSV must not create duplicates.
-            if !p.barcode.is_empty() {
+            if link.is_none() && !p.barcode.is_empty() {
                 let existing: Option<i64> = conn
                     .query_row(
-                        "SELECT id FROM items WHERE barcode = ?1 AND barcode != ''",
+                        "SELECT id FROM items WHERE barcode = ?1 AND barcode != ''
+                         AND ((SELECT value FROM app_settings WHERE key='catalog.connected') IS NULL
+                           OR ((SELECT value FROM app_settings WHERE key='catalog.connected')='1') =
+                             (publish_state='queued' OR remote_product_id IS NOT NULL OR remote_variant_id IS NOT NULL))",
                         rusqlite::params![p.barcode],
                         |r| r.get(0),
                     )
@@ -443,20 +472,39 @@ fn upsert_item_inner(conn: &Connection, p: &ItemPayload) -> RepoResult<i64> {
                     return upsert_item_inner(conn, &ItemPayload { id: Some(id), opening_stock_milli: 0, ..p.clone() });
                 }
             }
+            // Publishing is always the owner's explicit choice: a new item stays
+            // local until `queue_local_item` (Items → Publish) queues it.
             conn.execute(
                 "INSERT INTO items (name, barcode, category_id, unit_kind, price_paise, mrp_paise,
                    tax_rate_bp, stock_milli, is_active, hsn_code, cost_price_paise,
-                   description, brand, custom_attributes, updated_at, variant_group, variant_options, catalog_entry_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                   description, brand, custom_attributes, updated_at, variant_group, variant_options, catalog_entry_id,
+                   marketplace_external_id, remote_product_id, remote_variant_id, publish_state)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+                   COALESCE(?18, 'itm_' || lower(hex(randomblob(16)))), ?19, ?20, ?21)",
                 rusqlite::params![
                     p.name, p.barcode, p.category_id, p.unit_kind, p.price_paise, p.mrp_paise,
                     p.tax_rate_bp, p.is_active as i64, p.hsn_code, p.cost_price_paise,
                     p.description, p.brand, p.custom_attributes, p.now,
                     p.variant_group, if p.variant_options.is_empty() { "{}" } else { &p.variant_options }, p.catalog_entry_id,
+                    link.map(|l| &l.baseline.external_id), link.map(|l| &l.product_id),
+                    link.map(|l| &l.baseline.variant_id),
+                    link.map_or("local_only", |l| if l.visible { "live" } else { "hidden" }),
                 ],
             )
             .map_err(err)?;
             let id = conn.last_insert_rowid();
+            if let Some(link) = link {
+                conn.execute(
+                    "INSERT INTO stock_protocol_states (external_id, state_json) VALUES (?1, ?2)
+                     ON CONFLICT(external_id) DO UPDATE SET state_json = excluded.state_json",
+                    rusqlite::params![link.baseline.external_id, serde_json::to_string(&link.baseline).map_err(err)?],
+                ).map_err(err)?;
+                conn.execute(
+                    "INSERT INTO app_settings (key, value) VALUES ('sync.stock_bootstrap_required', 'true')
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    [],
+                ).map_err(err)?;
+            }
             if p.opening_stock_milli != 0 {
                 insert_movement(conn, id, p.opening_stock_milli, "opening", None, None, &p.now)?;
             }
@@ -472,6 +520,33 @@ pub fn upsert_item(conn: &mut Connection, p: &ItemPayload) -> RepoResult<i64> {
     let id = upsert_item_inner(&tx, p)?;
     tx.commit().map_err(err)?;
     Ok(id)
+}
+
+pub fn queue_local_item(conn: &Connection, item_id: i64) -> RepoResult<()> {
+    if crate::sync::get_setting(conn, "catalog.connected")?.as_deref() != Some("1")
+        || crate::sync::get_setting(conn, "catalog.seller")?.is_none()
+    {
+        return Err("Sign in to MyTownCart before publishing an item.".into());
+    }
+    let changed = conn.execute(
+        "UPDATE items SET publish_state='queued',
+            marketplace_external_id=COALESCE(marketplace_external_id, 'itm_' || lower(hex(randomblob(16))))
+         WHERE id=?1 AND is_active=1 AND publish_state='local_only'
+            AND remote_product_id IS NULL AND remote_variant_id IS NULL
+            AND variant_group='' AND unit_kind='count' AND price_paise>0 AND stock_milli>=0 AND stock_milli % 1000=0",
+        [item_id],
+    ).map_err(err)?;
+    if changed == 1 {
+        return Ok(());
+    }
+    let queued: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM items WHERE id=?1 AND is_active=1 AND publish_state='queued')",
+        [item_id], |row| row.get(0),
+    ).map_err(err)?;
+    if queued {
+        return Ok(());
+    }
+    Err("Only active local per-piece items with a positive price and whole, nonnegative stock can be published.".into())
 }
 
 pub fn set_item_active(conn: &Connection, item_id: i64, is_active: bool, now: &str) -> RepoResult<()> {
@@ -892,16 +967,15 @@ pub fn enqueue_movement(
     if delta_milli == 0 {
         return Ok(());
     }
-    let linked: bool = conn
+    let external_id: Option<String> = conn
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM items WHERE id = ?1 AND remote_product_id IS NOT NULL)",
-            rusqlite::params![item_id],
+            "SELECT COALESCE(marketplace_external_id, 'itm_' || id) FROM items WHERE id = ?1 AND remote_product_id IS NOT NULL",
+            [item_id],
             |r| r.get(0),
         )
+        .optional()
         .map_err(err)?;
-    if !linked {
-        return Ok(());
-    }
+    let Some(external_id) = external_id else { return Ok(()); };
     if !matches!(reason, "sale" | "void" | "return" | "adjustment" | "purchase") {
         return Ok(());
     }
@@ -922,7 +996,7 @@ pub fn enqueue_movement(
         _ => "adjustment",
     };
     let payload = serde_json::json!({
-        "externalId": format!("itm_{item_id}"),
+        "externalId": external_id,
         "deltaUnits": delta_milli / 1000,
         "reason": reason_code,
     });
@@ -997,8 +1071,17 @@ pub const PUBLISH_STATES: &[&str] = &[
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DraftPublishStock {
+    pub opening_stock_milli: i64,
+    pub baseline: crate::stock_protocol::StockProtocolState,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PublishOutcomePayload {
     pub item_id: i64,
+    #[serde(default)]
+    pub draft: Option<DraftPublishStock>,
     pub state: String,
     pub updated_at: String,
     pub remote_product_id: Option<String>,
@@ -1049,6 +1132,42 @@ pub fn record_publish(
         }
     }
     for outcome in outcomes {
+        if let Some(draft) = &outcome.draft {
+            let baseline = &draft.baseline;
+            crate::stock_protocol::valid(baseline)?;
+            if outcome.remote_variant_id.as_deref() != Some(baseline.variant_id.as_str()) {
+                return Err("Draft stock variant changed".into());
+            }
+            let current: i64 = tx.query_row(
+                "SELECT stock_milli FROM items WHERE id=?1 AND publish_state='queued'
+                 AND COALESCE(marketplace_external_id, 'itm_' || id)=?2",
+                rusqlite::params![outcome.item_id, baseline.external_id], |row| row.get(0),
+            ).map_err(err)?;
+            let pending = current.checked_sub(draft.opening_stock_milli).ok_or("Draft stock overflow")?;
+            if pending % 1000 != 0 {
+                return Err("Draft stock must be in whole units".into());
+            }
+            let remote_delta = baseline.stock_units.checked_mul(1000)
+                .and_then(|remote| remote.checked_sub(draft.opening_stock_milli)).ok_or("Draft stock overflow")?;
+            if remote_delta != 0 {
+                insert_movement(&tx, outcome.item_id, remote_delta, "adjustment", Some("sync"),
+                    Some(&baseline.external_id), &outcome.updated_at)?;
+            }
+            tx.execute(
+                "INSERT INTO stock_protocol_states(external_id,state_json) VALUES(?1,?2)
+                 ON CONFLICT(external_id) DO UPDATE SET state_json=excluded.state_json",
+                rusqlite::params![baseline.external_id, serde_json::to_string(baseline).map_err(err)?],
+            ).map_err(err)?;
+            crate::sync::set_setting(&tx, "sync.stock_bootstrap_required", Some("true".to_string()))?;
+            crate::sync::set_setting(&tx, &format!("catalog.draft.{}", baseline.external_id), None)?;
+            if pending != 0 {
+                let key: String = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0)).map_err(err)?;
+                let payload = serde_json::json!({
+                    "externalId": baseline.external_id, "deltaUnits": pending / 1000, "reason": "adjustment",
+                });
+                crate::sync::enqueue_stock_outbox_in_transaction(&tx, &[(payload.to_string(), key)])?;
+            }
+        }
         let changed = tx
             .execute(
                 "UPDATE items SET publish_state = ?2, remote_product_id = ?3,
@@ -3118,12 +3237,46 @@ mod tests {
                 brand: String::new(),
                 custom_attributes: String::new(),
                 variant_group: String::new(),
+                marketplace_link: None,
                 catalog_entry_id: None,
                 variant_options: String::new(),
                 now: "2026-11-04T10:00:00Z".to_string(),
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn items_created_while_signed_in_stay_local_until_published() {
+        let (_dir, mut conn) = setup();
+        crate::sync::set_setting(&conn, "catalog.seller", Some("shop-1".into())).unwrap();
+        crate::sync::set_setting(&conn, "catalog.connected", Some("1".into())).unwrap();
+        let id = item(&mut conn, "New while signed in", 2000);
+        let state: String = conn.query_row(
+            "SELECT publish_state FROM items WHERE id=?1", [id], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(state, "local_only");
+        queue_local_item(&conn, id).unwrap();
+        let state: String = conn.query_row(
+            "SELECT publish_state FROM items WHERE id=?1", [id], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(state, "queued");
+    }
+
+    #[test]
+    fn queue_local_item_keeps_identity_and_requires_a_connected_shop() {
+        let (_dir, mut conn) = setup();
+        let id = item(&mut conn, "Existing item", 3000);
+        assert!(queue_local_item(&conn, id).is_err());
+        crate::sync::set_setting(&conn, "catalog.seller", Some("shop-1".into())).unwrap();
+        crate::sync::set_setting(&conn, "catalog.connected", Some("1".into())).unwrap();
+        queue_local_item(&conn, id).unwrap();
+        queue_local_item(&conn, id).unwrap();
+        let row: (String, i64, Option<String>) = conn.query_row(
+            "SELECT publish_state, stock_milli, remote_product_id FROM items WHERE id=?1",
+            [id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!(row, ("queued".into(), 3000, None));
     }
 
     fn bill_payload(item_id: i64, qty_milli: i64) -> NewBillPayload {
@@ -3170,10 +3323,47 @@ mod tests {
     }
 
     #[test]
+    fn imported_item_keeps_marketplace_identity_and_baseline_on_retry() {
+        let (_d, mut conn) = setup();
+        let local_id = item(&mut conn, "Local item", 1_000);
+        let payload = ItemPayload {
+            name: "Imported".into(),
+            unit_kind: "count".into(),
+            price_paise: 500,
+            is_active: true,
+            opening_stock_milli: 7_000,
+            now: "2026-12-11T09:00:00Z".into(),
+            marketplace_link: Some(MarketplaceItemLink {
+                product_id: "product".into(),
+                visible: false,
+                baseline: crate::stock_protocol::StockProtocolState {
+                    external_id: format!("itm_{local_id}"),
+                    variant_id: "variant".into(),
+                    epoch: "epoch".into(),
+                    sequence: 12,
+                    revision: 2,
+                    generation: 4,
+                    stock_units: 7,
+                },
+            }),
+            ..ItemPayload::default()
+        };
+
+        let imported_id = upsert_item(&mut conn, &payload).unwrap();
+        assert_ne!(local_id, imported_id);
+        assert_eq!(upsert_item(&mut conn, &payload).unwrap(), imported_id);
+        assert_eq!(stock_cache(&conn, imported_id), 7_000);
+        assert_eq!(stock_ledger_sum(&conn, imported_id), 7_000);
+        assert_eq!(crate::stock_protocol::list_states(&conn).unwrap(), vec![
+            payload.marketplace_link.unwrap().baseline,
+        ]);
+    }
+
+    #[test]
     fn linked_movements_enqueue_billing_ids_and_roll_back_atomically() {
         let (_d, mut conn) = setup();
         let id = item(&mut conn, "Soap", 10_000);
-        conn.execute("UPDATE items SET remote_product_id = 'remote-uuid' WHERE id = ?1", [id]).unwrap();
+        conn.execute("UPDATE items SET remote_product_id = 'remote-uuid', marketplace_external_id = 'itm_42' WHERE id = ?1", [id]).unwrap();
 
         let mut bad = bill_payload(id, 1000);
         bad.payments[0].amount_paise = 1;
@@ -3191,8 +3381,8 @@ mod tests {
         assert_eq!(rows.len(), 2);
         let sale: serde_json::Value = serde_json::from_str(&rows[0].payload_json).unwrap();
         let returned: serde_json::Value = serde_json::from_str(&rows[1].payload_json).unwrap();
-        assert_eq!(sale, serde_json::json!({"externalId": format!("itm_{id}"), "deltaUnits": -1, "reason": "sale"}));
-        assert_eq!(returned, serde_json::json!({"externalId": format!("itm_{id}"), "deltaUnits": 1, "reason": "adjustment"}));
+        assert_eq!(sale, serde_json::json!({"externalId": "itm_42", "deltaUnits": -1, "reason": "sale"}));
+        assert_eq!(returned, serde_json::json!({"externalId": "itm_42", "deltaUnits": 1, "reason": "adjustment"}));
         assert_ne!(rows[0].idempotency_key, rows[1].idempotency_key);
         assert_eq!(stock_cache(&conn, id), 10_000);
 
@@ -3790,6 +3980,7 @@ mod tests {
             brand: String::new(),
             custom_attributes: String::new(),
             variant_group: String::new(),
+            marketplace_link: None,
             catalog_entry_id: None,
             variant_options: String::new(),
             now: "2026-11-04T10:00:00Z".to_string(),
@@ -3825,6 +4016,7 @@ mod tests {
             brand: String::new(),
             custom_attributes: String::new(),
             variant_group: String::new(),
+            marketplace_link: None,
             catalog_entry_id: None,
             variant_options: String::new(),
             now: "2026-11-04T10:00:00Z".to_string(),
@@ -3868,6 +4060,7 @@ mod tests {
             brand: "ChocoDelight".to_string(),
             custom_attributes: r#"{"Weight":"100g","Cocoa":"70%"}"#.to_string(),
             variant_group: String::new(),
+            marketplace_link: None,
             catalog_entry_id: None,
             variant_options: String::new(),
             now: "2026-11-04T10:00:00Z".to_string(),
@@ -3891,6 +4084,7 @@ mod tests {
             description: "Updated description".to_string(),
             custom_attributes: r#"{"Weight":"100g","Cocoa":"85%"}"#.to_string(),
             variant_group: String::new(),
+            marketplace_link: None,
             catalog_entry_id: None,
             variant_options: String::new(),
             ..payload
@@ -3928,6 +4122,7 @@ mod tests {
             brand: "".to_string(),
             custom_attributes: "".to_string(),
             variant_group: "".to_string(),
+            marketplace_link: None,
             catalog_entry_id: None,
             variant_options: "".to_string(),
             now: "2026-11-04T10:00:00Z".to_string(),
@@ -3971,6 +4166,7 @@ mod tests {
         record_publish(
             &mut conn,
             &[PublishOutcomePayload {
+                draft: None,
                 item_id: a,
                 state: "live".to_string(),
                 updated_at: "2026-11-05T10:00:00+05:30".to_string(),
@@ -4010,6 +4206,7 @@ mod tests {
         let bad_state = record_publish(
             &mut conn,
             &[PublishOutcomePayload {
+                draft: None,
                 item_id: a,
                 state: "published".to_string(),
                 updated_at: "2026-11-05T10:00:00+05:30".to_string(),
@@ -4024,6 +4221,7 @@ mod tests {
         let bad_category = record_publish(
             &mut conn,
             &[PublishOutcomePayload {
+                draft: None,
                 item_id: a,
                 state: "live".to_string(),
                 updated_at: "2026-11-05T10:00:00+05:30".to_string(),

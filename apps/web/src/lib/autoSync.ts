@@ -22,8 +22,11 @@ export const SYNC_LIST_SETTING_KEY = "sync.list_enabled";
 export const SYNC_INTERVAL_CHOICES = [2, 5, 15] as const;
 export const DEFAULT_SYNC_INTERVAL_MIN = 2;
 export const AUTO_SYNC_INTERVAL_MS = DEFAULT_SYNC_INTERVAL_MIN * 60_000;
-/** Full catalog reconciliation is independent of the stock polling interval. */
-export const CATALOG_REFRESH_MS = 15 * 60_000;
+/**
+ * Pulling MyTownCart's catalog is automatic: a full catalog read runs on start,
+ * on reconnect, when the window regains focus, and at least this often.
+ */
+export const CATALOG_REFRESH_MS = 5 * 60_000;
 
 export function normaliseIntervalMin(raw: string | number | null): number {
   const n = Number(raw);
@@ -42,10 +45,10 @@ export async function loadSyncSettings(): Promise<{
       repo.getAppSetting(SYNC_DETAILS_SETTING_KEY),
       repo.getAppSetting(SYNC_LIST_SETTING_KEY),
     ]);
-    // Keep existing items in sync by default; adding all items requires opt-in.
-    return { intervalMin: normaliseIntervalMin(interval), details: details !== "0", list: list === "1" };
+    // Import existing MyTownCart listings by default.
+    return { intervalMin: normaliseIntervalMin(interval), details: details !== "0", list: list !== "0" };
   } catch {
-    return { intervalMin: DEFAULT_SYNC_INTERVAL_MIN, details: true, list: false };
+    return { intervalMin: DEFAULT_SYNC_INTERVAL_MIN, details: true, list: true };
   }
 }
 
@@ -63,27 +66,30 @@ export async function setSyncIntervalSetting(minutes: number): Promise<void> {
   useAppStore.getState().setSyncIntervalMin(value);
 }
 
+let verifiedToken: string | null = null;
 let inFlightSync = false;
 let reconciling = false;
+let catalogRequested = false;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 // In-memory by design: a restart always performs a fresh full reconciliation.
 let lastCatalogSuccess: number | null = null;
 let stockRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let stockRetryAt = 0;
 // Periodic work takes precedence over a pull retry, then event-driven pushes.
-let queuedSync: "stock" | "pull" | "full" | null = null;
+let queuedSync: "stock" | "pull" | "full" | "catalog" | null = null;
 
-function requestBackgroundSync(kind: "stock" | "pull" | "full"): void {
+function requestBackgroundSync(kind: "stock" | "pull" | "full" | "catalog"): void {
   if (!useAppStore.getState().autoSyncEnabled) return;
   if (inFlightSync || reconciling) {
-    if (kind === "full" || (kind === "pull" && queuedSync !== "full") || queuedSync === null) queuedSync = kind;
+    if (kind === "catalog" || queuedSync === null ||
+        (queuedSync !== "catalog" && (kind === "full" || (kind === "pull" && queuedSync === "stock")))) queuedSync = kind;
     return;
   }
   const elapsed = lastCatalogSuccess === null ? Infinity : Date.now() - lastCatalogSuccess;
   const catalogDue = elapsed < 0 || elapsed >= CATALOG_REFRESH_MS;
   void runAutoSync({
-    stockOnly: kind !== "full" || !catalogDue,
-    pullStock: kind !== "stock" && Date.now() >= stockRetryAt,
+    stockOnly: kind !== "catalog" && (kind !== "full" || !catalogDue),
+    pullStock: kind !== "stock" && kind !== "catalog" && Date.now() >= stockRetryAt,
   });
 }
 
@@ -108,7 +114,15 @@ async function acquireHostCoordination(): Promise<() => Promise<void>> {
   if (isLanServer() && !isInTauri()) {
     throw new Error("Sync and reconciliation are only available on the desktop host");
   }
-  if (!isInTauri()) return async () => {};
+  if (!isInTauri()) {
+    if (!globalThis.navigator?.locks) return async () => {};
+    return new Promise((resolve, reject) => {
+      void navigator.locks.request("mytowncart-connected-catalog", { ifAvailable: true }, async (lock) => {
+        if (!lock) { reject(new Error("Another Billing tab is updating the catalog")); return; }
+        await new Promise<void>((release) => resolve(async () => release()));
+      }).catch(reject);
+    });
+  }
   const { invoke } = await import("@tauri-apps/api/core");
   const token = await invoke<string>("acquire_sync_coordinator");
   return async () => { await invoke("release_sync_coordinator", { token }); };
@@ -135,10 +149,10 @@ export async function withReconciliationLock<T>(action: () => Promise<T>): Promi
 export async function isAutoSyncConfigured(): Promise<boolean> {
   try {
     const raw = await getRepository().getAppSetting(AUTO_SYNC_SETTING_KEY);
-    // Automatic sync requires an explicit opt-in.
-    return raw === "1";
+    // Automatic sync is ON by default; only disabled if the user explicitly turned it off.
+    return raw !== "0";
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -173,9 +187,27 @@ export async function runAutoSync(
     // Products made on MyTownCart itself: always on a manual sync, otherwise only
     // when the saved list is old (a full read can be many pages).
     const platformOnly = options.manual === true || (!options.stockOnly && (await platformOnlyIsStale(new Date())));
+    const connector = getConnector();
+    const current = currentToken();
+    if (current !== verifiedToken) {
+      const profile = await connector.me();
+      if (currentToken() !== current) return null;
+      const owner = await repo.getAppSetting("catalog.seller");
+      if (owner !== null && owner !== profile.sellerId) {
+        throw new Error("This Billing catalog belongs to a different MyTownCart shop");
+      }
+      if (owner === null) await repo.setAppSetting("catalog.seller", profile.sellerId);
+      verifiedToken = currentToken();
+    }
+    let deviceId = await repo.getAppSetting("catalog.device");
+    if (!deviceId) {
+      deviceId = crypto.randomUUID();
+      await repo.setAppSetting("catalog.device", deviceId);
+    }
+    connector.setStockDeviceId(deviceId);
     const outcome = await runSync({
       repo,
-      connector: getConnector(),
+      connector,
       now: () => new Date(),
       isApproved: () => true,
     }, {
@@ -183,8 +215,7 @@ export async function runAutoSync(
       stockOnly: options.stockOnly === true && options.manual !== true,
       pullStock: options.manual === true || (options.pullStock ?? options.stockOnly !== true),
       platformOnly,
-      details: state.syncDetails,
-      list: state.syncList,
+      serverCatalog: true,
     });
 
     if (outcome.retryAfterSeconds !== undefined) {
@@ -201,11 +232,13 @@ export async function runAutoSync(
     // has been resolved. Preserve those errors until the next full run.
     let previousProblems: string[] = [];
     let previousCatalogFailed = 0;
+    let previousDraftProblems: SyncOutcome["draftProblems"];
     if (options.stockOnly) {
       const previous = await repo.getAppSetting(SYNC_LAST_KEY);
       if (previous) {
         try {
-          const parsed = JSON.parse(previous) as { outcome?: { problems?: unknown; catalogFailed?: unknown } };
+          const parsed = JSON.parse(previous) as { outcome?: Partial<SyncOutcome> };
+          previousDraftProblems = parsed.outcome?.draftProblems;
           if (Array.isArray(parsed.outcome?.problems)) previousProblems = parsed.outcome.problems.filter((p): p is string => typeof p === "string");
           if (typeof parsed.outcome?.catalogFailed === "number") previousCatalogFailed = parsed.outcome.catalogFailed;
         } catch { /* Ignore an invalid saved status. */ }
@@ -213,6 +246,7 @@ export async function runAutoSync(
     }
     const savedOutcome = {
       ...outcome,
+      draftProblems: outcome.draftProblems ?? previousDraftProblems,
       problems: [...new Set([...previousProblems, ...outcome.problems])],
       catalogFailed: Math.max(previousCatalogFailed, outcome.catalogFailed),
       // A push or catalog-only run cannot resolve an outstanding pull delay.
@@ -244,12 +278,15 @@ export async function runAutoSync(
  * Trigger an immediate sync run debounced by 3 seconds.
  * Useful after ringing up a bill, editing an item, or auditing stock.
  */
-export function triggerImmediateSync(): void {
+export function triggerImmediateSync(catalog = false): void {
   if (!useAppStore.getState().autoSyncEnabled) return;
+  catalogRequested ||= catalog;
   if (debounceTimer) clearTimeout(debounceTimer);
   debounceTimer = setTimeout(() => {
     debounceTimer = null;
-    requestBackgroundSync("stock");
+    const kind = catalogRequested ? "catalog" : "stock";
+    catalogRequested = false;
+    requestBackgroundSync(kind);
   }, 3000);
 }
 
@@ -272,7 +309,7 @@ export function useAutoSync(): void {
     }
     let cancelled = false;
     void Promise.all([
-      isAutoSyncConfigured(),
+      Promise.resolve(true),
       loadSyncSettings(),
       getRepository().getAppSetting(SYNC_LAST_KEY).catch(() => null),
     ]).then(([enabled, s, saved]) => {
@@ -307,6 +344,13 @@ export function useAutoSync(): void {
       }, 5000);
     }
 
+    const reconnect = () => { if (currentToken()) void runAutoSync({}); };
+    window.addEventListener("online", reconnect);
+    // Coming back to Billing picks up listings added in the seller app meanwhile.
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && currentToken()) requestBackgroundSync("full");
+    };
+    document.addEventListener("visibilitychange", onVisible);
     const interval = setInterval(() => {
       requestBackgroundSync("full");
     }, intervalMin * 60_000);
@@ -314,6 +358,8 @@ export function useAutoSync(): void {
     return () => {
       if (initialTimer) clearTimeout(initialTimer);
       clearInterval(interval);
+      window.removeEventListener("online", reconnect);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [booted, settingsLoaded, autoSyncEnabled, intervalMin]);
 }
