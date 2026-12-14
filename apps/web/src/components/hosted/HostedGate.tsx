@@ -41,7 +41,7 @@ import {
   setDemo,
   setHostedRepository,
 } from "../../lib/hosted/session";
-import { subscribeTabEvents } from "../../lib/hosted/tabSync";
+import { broadcastTabEvent, subscribeTabEvents } from "../../lib/hosted/tabSync";
 import { LegalLinks } from "./LegalLinks";
 import { RecoveryKeyConfirm } from "./RecoveryKeyConfirm";
 
@@ -247,6 +247,7 @@ export function HostedGate({ children }: { children: ReactNode }) {
         if (isStale()) return;
         if (isAuthError(err)) {
           await clearConnection();
+          broadcastTabEvent({ type: "signed_out" });
           return;
         }
         setPhase({ kind: "backups_failed", message: errorText(err) });
@@ -262,6 +263,7 @@ export function HostedGate({ children }: { children: ReactNode }) {
       if (isStale()) return;
       if (isAuthError(err)) {
         await clearConnection();
+        broadcastTabEvent({ type: "signed_out" });
         return;
       }
       setPhase({ kind: "backups_failed", message: errorText(err) });
@@ -301,7 +303,9 @@ export function HostedGate({ children }: { children: ReactNode }) {
     }
     if (isStale()) return;
     if (!stopSchedulerRef.current) {
-      stopSchedulerRef.current = await startCloudBackupScheduler(persisted, () => void clearConnection());
+      stopSchedulerRef.current = await startCloudBackupScheduler(persisted, () => {
+        void clearConnection().then(() => broadcastTabEvent({ type: "signed_out" }));
+      });
     }
     if (isStale()) return;
     setPhase({ kind: "ready" });
@@ -310,6 +314,7 @@ export function HostedGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     void boot();
     const onSignedOut = () => {
+      bootRunIdRef.current++;
       stopSchedulerRef.current?.();
       stopSchedulerRef.current = null;
       setPhase({ kind: "signin" });

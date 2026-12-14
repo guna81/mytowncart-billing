@@ -10,6 +10,7 @@ import type { Invoke } from "@mytowncart-billing/backup";
 import { idbDelete, idbGet, idbSet } from "./idb";
 
 const DEVICE_KEY = "device.key";
+const DEVICE_KEY_LOCK = "mtc-billing-device-key";
 const PREFIX = "secret:";
 
 interface Sealed {
@@ -17,12 +18,35 @@ interface Sealed {
   data: ArrayBuffer;
 }
 
-async function deviceKey(): Promise<CryptoKey> {
+let deviceKeyPromise: Promise<CryptoKey> | null = null;
+
+async function loadOrCreateDeviceKey(): Promise<CryptoKey> {
   const existing = await idbGet<CryptoKey>(DEVICE_KEY);
   if (existing) return existing;
   const fresh = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   await idbSet(DEVICE_KEY, fresh);
   return fresh;
+}
+
+function deviceKey(): Promise<CryptoKey> {
+  if (!deviceKeyPromise) {
+    const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+    const pending: Promise<CryptoKey> = (
+      locks?.request
+        ? (locks.request(DEVICE_KEY_LOCK, () => loadOrCreateDeviceKey()) as unknown as Promise<CryptoKey>)
+        : loadOrCreateDeviceKey()
+    ).catch((err) => {
+      if (deviceKeyPromise === pending) deviceKeyPromise = null;
+      throw err;
+    });
+    deviceKeyPromise = pending;
+  }
+  return deviceKeyPromise;
+}
+
+/** Reset in-memory key cache for unit tests. */
+export function _resetDeviceKeyCacheForTest(): void {
+  deviceKeyPromise = null;
 }
 
 async function getSecret(key: string): Promise<string | null> {

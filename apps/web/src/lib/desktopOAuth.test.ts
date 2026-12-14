@@ -182,4 +182,28 @@ describe("desktopOAuth", () => {
       "old_access",
     );
   });
+
+  it("propagates transient 5xx/network refresh errors and returns false on permanent 400 invalid_grant", async () => {
+    const stored = {
+      token: "old_access",
+      refreshToken: "mtr_old",
+      clientId: "client-1",
+      expiresAt: Date.now() - 1000,
+      sellerName: "Shop",
+      sellerIsApproved: true,
+      scopes: ["stock:write"],
+    };
+
+    mocks.loadConnection.mockResolvedValueOnce(stored);
+    mocks.connector.refreshOAuthToken.mockRejectedValueOnce(new MarketplaceError("server_error", "Service Unavailable", 503));
+    await expect(refreshDesktopToken("old_access")).rejects.toMatchObject({ code: "server_error", status: 503 });
+
+    mocks.loadConnection.mockResolvedValueOnce(stored);
+    mocks.connector.refreshOAuthToken.mockRejectedValueOnce(new MarketplaceError("network_error", "Offline", 0));
+    await expect(refreshDesktopToken("old_access")).rejects.toMatchObject({ code: "network_error", status: 0 });
+
+    mocks.loadConnection.mockResolvedValueOnce(stored);
+    mocks.connector.refreshOAuthToken.mockRejectedValueOnce(new MarketplaceError("invalid_grant", "Revoked", 400));
+    expect(await refreshDesktopToken("old_access")).toBe(false);
+  });
 });

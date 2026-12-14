@@ -53,36 +53,58 @@ export function App() {
   // the PIN ones until they sign in, so boot must wait for the PIN screen.
   const [needsLogin, setNeedsLogin] = useState(false);
   const [loginChecked, setLoginChecked] = useState(!isLanServer());
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [bootAttempt, setBootAttempt] = useState(0);
   const setCurrentUser = useAppStore((s) => s.setCurrentUser);
 
   useEffect(() => {
     if (loginChecked) return;
+    let cancelled = false;
     void (async () => {
-      await refreshLoginState();
-      setNeedsLogin(useAppStore.getState().loginRequired && !useAppStore.getState().currentUser);
-      setLoginChecked(true);
+      try {
+        await refreshLoginState();
+        if (cancelled) return;
+        setNeedsLogin(useAppStore.getState().loginRequired && !useAppStore.getState().currentUser);
+        setLoginChecked(true);
+      } catch (err) {
+        if (cancelled) return;
+        setBootError(err instanceof Error ? err.message : String(err));
+      }
     })();
-  }, [loginChecked]);
+    return () => { cancelled = true; };
+  }, [loginChecked, bootAttempt]);
 
   useEffect(() => {
     if (!loginChecked || needsLogin) return;
+    let cancelled = false;
+    setBootError(null);
     void (async () => {
-      const repo = getRepository();
-      const [p, diag, logo] = await Promise.all([
-        repo.getShopProfile(),
-        repo.getAppSetting(DIAGNOSTICS_KEY),
-        repo.getAppSetting(SHOP_LOGO_KEY),
-      ]);
-      await restoreCatalogConnection().catch((err) => console.warn("Could not load MyTownCart connection", err));
-      setProfile(p);
-      setShopLogo(logo);
-      // Pilot diagnostics stay off unless the seller opted in (B4).
-      setDiagnosticsEnabled(diag === "1");
-      setBooted(true);
-      void checkAndRunAutoBackup();
-      void runUpdateCheck();
+      try {
+        const repo = getRepository();
+        const [p, diag, logo] = await Promise.all([
+          repo.getShopProfile(),
+          repo.getAppSetting(DIAGNOSTICS_KEY),
+          repo.getAppSetting(SHOP_LOGO_KEY),
+        ]);
+        if (cancelled) return;
+        await restoreCatalogConnection().catch((err) => console.warn("Could not load MyTownCart connection", err));
+        if (cancelled) return;
+        setProfile(p);
+        setShopLogo(logo);
+        // Pilot diagnostics stay off unless the seller opted in (B4).
+        setDiagnosticsEnabled(diag === "1");
+        setBooted(true);
+        // No shop profile = first run or just reset: an empty backup would only
+        // bury the owner's real backups under a newer, empty file.
+        if (p) void checkAndRunAutoBackup();
+        void runUpdateCheck();
+      } catch (err) {
+        if (cancelled) return;
+        setBootError(err instanceof Error ? err.message : String(err));
+      }
     })();
-  }, [loginChecked, needsLogin, setProfile, setShopLogo, setBooted, runUpdateCheck]);
+    return () => { cancelled = true; };
+  }, [loginChecked, needsLogin, bootAttempt, setProfile, setShopLogo, setBooted, runUpdateCheck]);
 
   if (needsLogin) {
     return (
@@ -96,6 +118,22 @@ export function App() {
           setNeedsLogin(false);
         }}
       />
+    );
+  }
+
+  if (bootError) {
+    return (
+      <main className="p-8 max-w-md mx-auto space-y-4 text-gray-800" data-testid="app-boot-error">
+        <p className="text-sm text-red-700">{bootError}</p>
+        <button
+          type="button"
+          className="rounded bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+          onClick={() => setBootAttempt((n) => n + 1)}
+          data-testid="app-boot-retry"
+        >
+          {t("hosted.retry")}
+        </button>
+      </main>
     );
   }
 

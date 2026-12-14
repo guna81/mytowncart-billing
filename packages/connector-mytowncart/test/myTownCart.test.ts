@@ -326,6 +326,16 @@ describe("upsertItems", () => {
     ]);
   });
 
+  it("clears a removed MRP, barcode, and brand when updating an existing listing", async () => {
+    const { fetch, calls } = fakeFetch([[/bulk-upsert\/$/, () => jsonResponse({ results: [] })]]);
+    await connector(fetch).upsertItems([
+      publishItem({ barcode: null, mrpPaise: 0, brand: "", existingLink: { productId: "p1", variantId: "v1" } }),
+    ]);
+    const sent = (bodyOf(calls[0]).items as Record<string, unknown>[])[0];
+    expect(sent).toMatchObject({ old_price: null, barcode: "", brand: "", expected_product_id: "p1", expected_variant_id: "v1" });
+    expect(sent).not.toHaveProperty("is_active");
+  });
+
   it("chunks at 100 items", async () => {
     const { fetch, calls } = fakeFetch([
       [
@@ -490,6 +500,47 @@ describe("photos", () => {
     expect(out[0]?.mainImage).toEqual({ id: "i1", url: "https://m.test/a.webp", uploadedAt: "2026-11-11T10:00:00+05:30" });
     expect(out[1]?.mainImage).toBeNull();
     expect(out[2]?.mainImage).toBeUndefined(); // older server
+  });
+
+  it("includes description, mainImage, and option labels for grouped variants in listRemoteItems", async () => {
+    const { fetch } = fakeFetch([
+      [
+        /products\/\?page=1/,
+        () =>
+          jsonResponse({
+            has_next: false,
+            results: [
+              {
+                external_id: "grp_1",
+                product_id: "p1",
+                variant_id: "v1",
+                name: "Cotton Tee",
+                category_name: "Apparel",
+                is_active: true,
+                description: "<p>Soft</p>",
+                main_image: { id: "img1", url: "https://m.test/tee.webp", uploaded_at: "2026-11-11T10:00:00Z" },
+                variants: [
+                  { external_id: "itm_1", variant_id: "v1", options: { Size: "M", Color: "Red" }, price: "499.00", stock: 5, is_active: true },
+                  { external_id: "itm_2", variant_id: "v2", options: { Size: "L", Color: "Blue" }, price: "549.00", stock: 3, is_active: true },
+                ],
+              },
+            ],
+          }),
+      ],
+    ]);
+    const out = await connector(fetch).listRemoteItems();
+    expect(out).toHaveLength(2);
+    expect(out[0]).toMatchObject({
+      externalId: "itm_1",
+      name: "Cotton Tee – M / Red",
+      description: "<p>Soft</p>",
+      mainImage: { id: "img1", url: "https://m.test/tee.webp", uploadedAt: "2026-11-11T10:00:00Z" },
+    });
+    expect(out[1]).toMatchObject({
+      externalId: "itm_2",
+      name: "Cotton Tee – L / Blue",
+      description: "<p>Soft</p>",
+    });
   });
 
   it("downloads a photo without sending the token, and refuses insecure addresses", async () => {

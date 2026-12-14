@@ -37,4 +37,14 @@ describe("LAN marketplace requests", () => {
     expect(await lanConnection("GET")).toBe('{"token":"host-managed"}');
     await expect(lanConnection("DELETE")).rejects.toThrow("credential store unavailable");
   });
+
+  it("fetches media GET URLs directly without attaching host auth headers, and rejects non-GET", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(new Uint8Array([1, 2, 3])));
+    vi.stubGlobal("fetch", fetchMock);
+    await lanMarketplaceFetch("https://cdn.mytowncart.com/media/products/a.webp");
+    expect(fetchMock).toHaveBeenCalledWith("https://cdn.mytowncart.com/media/products/a.webp", undefined);
+    await expect(
+      lanMarketplaceFetch("https://cdn.mytowncart.com/media/products/a.webp", { method: "POST" }),
+    ).rejects.toThrow("Invalid marketplace request");
+  });
 });

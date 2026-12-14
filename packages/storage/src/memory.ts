@@ -1182,9 +1182,9 @@ export class MemoryRepository implements BillingRepository {
   async applyReconcileFixes(fixes: readonly ReconcileFix[]): Promise<void> {
     // No await between this check and the writes: in-memory operations are atomic
     // with respect to other calls on this repository instance.
-    for (const fix of fixes.filter((f) => f.kind === "stock" || f.kind === "missing_remote")) {
+    for (const fix of fixes.filter((f) => f.kind === "stock")) {
       if (this.outbox.some((row) => row.externalId === fix.externalId && row.status !== "done") || [...this.stockIntents.values()].some((i) => i.externalId === fix.externalId && i.status === "pending")) throw new Error("Cannot reconcile while conflicting stock changes are pending sync");
-      if (fix.kind === "stock") throw new Error("stock reconciliation requires a durable protocol operation");
+      throw new Error("stock reconciliation requires a durable protocol operation");
     }
     // Validate the entire batch against a simulated state before making any changes.
     const staged = new Map<number, { remoteProductId: string | null; stockMilli: number }>();
@@ -1236,6 +1236,21 @@ export class MemoryRepository implements BillingRepository {
         item.contentHash = null;
         item.remoteHash = null;
         item.publishState = "local_only";
+        // The listing and its photos are gone: send the photos again on the next publish.
+        item.imageUploadedAt = null;
+        for (const img of this.itemImages.values()) {
+          if (img.itemId === item.id) {
+            img.imageUploadedAt = null;
+            img.remoteImageId = null;
+          }
+        }
+        // Obsolete stock pushes/reconciliations for a deleted listing can never succeed.
+        for (const row of this.outbox) {
+          if (row.externalId === fix.externalId && row.status !== "done") row.status = "done";
+        }
+        for (const intent of this.stockIntents.values()) {
+          if (intent.externalId === fix.externalId && intent.status === "pending") intent.status = "done";
+        }
       } else {
         item.contentHash = null;
       }

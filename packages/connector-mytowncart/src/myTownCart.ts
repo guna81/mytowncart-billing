@@ -599,12 +599,13 @@ export class MyTownCartConnector implements MarketplaceConnector {
           category: item.categoryId,
           price: paiseToDecimal(item.pricePaise),
           // MRP below price is rejected by some marketplaces; only send when meaningful.
+          // An update clears a removed MRP or barcode; a create leaves them out.
           ...(item.mrpPaise > item.pricePaise
             ? { old_price: paiseToDecimal(item.mrpPaise) }
-            : {}),
+            : item.existingLink ? { old_price: null } : {}),
           stock: item.stockUnits,
           ...(item.createHidden ? { create_hidden: true } : {}),
-          ...(item.barcode ? { barcode: item.barcode } : {}),
+          ...(item.barcode ? { barcode: item.barcode } : item.existingLink ? { barcode: "" } : {}),
           ...(item.existingLink ? {
             expected_product_id: item.existingLink.productId,
             expected_variant_id: item.existingLink.variantId ?? undefined,
@@ -614,7 +615,7 @@ export class MyTownCartConnector implements MarketplaceConnector {
             : item.clearDescription
               ? { description: "" }
               : {}),
-          ...(item.brand ? { brand: item.brand } : {}),
+          ...(item.brand ? { brand: item.brand } : item.existingLink ? { brand: "" } : {}),
           ...(item.catalogEntryId ? { catalog_entry_id: item.catalogEntryId } : {}),
           ...(item.customAttributes && Object.keys(item.customAttributes).length > 0
             ? { attributes: item.customAttributes }
@@ -788,11 +789,18 @@ export class MyTownCartConnector implements MarketplaceConnector {
         // Item group: each variant is a separate billing item, linked by its own id.
         const linked = (p.variants ?? []).filter((v) => v.external_id !== "");
         if (linked.length > 0) {
+          const baseName = (p.name ?? "").trim();
           for (const v of linked) {
+            const options = v.options ?? {};
+            const optLabel = Object.values(options)
+              .map((val) => val.trim())
+              .filter(Boolean)
+              .join(" / ");
+            const variantName = baseName && optLabel ? `${baseName} – ${optLabel}` : baseName;
             out.push({
               externalId: v.external_id,
               variantGroup: p.external_id,
-              variantOptions: v.options ?? {},
+              variantOptions: options,
               productId: p.product_id,
               variantId: v.variant_id,
               stockUnits: v.stock,
@@ -800,8 +808,17 @@ export class MyTownCartConnector implements MarketplaceConnector {
               mrpPaise: decimalToPaise(v.old_price ?? null) ?? 0,
               barcode: v.barcode ?? "",
               isActive: p.is_active && v.is_active,
-              name: p.name ?? "",
+              name: variantName,
               categoryName: p.category_name ?? "",
+              ...(p.description === undefined ? {} : { description: p.description }),
+              ...(p.main_image === undefined
+                ? {}
+                : {
+                    mainImage:
+                      p.main_image === null
+                        ? null
+                        : { id: p.main_image.id, url: p.main_image.url, uploadedAt: p.main_image.uploaded_at },
+                  }),
             });
           }
           continue;

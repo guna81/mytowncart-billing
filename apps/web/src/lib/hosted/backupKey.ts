@@ -106,9 +106,10 @@ export async function keyForBackup(): Promise<Uint8Array> {
         return server.key;
       }
       // The seller chose to keep their own key on another device.
+      // Never silently upload with an unseen local key — it would be unrecoverable.
       if (server?.mode === "private") {
         await idbSet(MODE_KEY, "private");
-        return key;
+        throw new Error("private_key_required");
       }
     }
     throw err;
@@ -139,16 +140,11 @@ export async function switchToManaged(): Promise<void> {
   await idbSet(ESCROWED_KEY, true);
 }
 
-/** The server-held key for restoring on a new device, or null (private, none, or unreachable). */
+/** The server-held key for restoring on a new device, or null when no key is set up yet. */
 export async function serverKeySetting(): Promise<{ mode: KeyMode; key: Uint8Array | null } | null> {
-  try {
-    const server = await getConnector().getBackupKey();
-    if (server === null) return null;
-    return server.mode === "managed" ? { mode: "managed", key: server.key } : { mode: "private", key: null };
-  } catch (err) {
-    if (isAuthError(err)) throw err;
-    return null;
-  }
+  const server = await getConnector().getBackupKey();
+  if (server === null) return null;
+  return server.mode === "managed" ? { mode: "managed", key: server.key } : { mode: "private", key: null };
 }
 
 export async function formattedLocalKey(): Promise<string | null> {

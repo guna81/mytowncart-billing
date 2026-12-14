@@ -12,6 +12,23 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use crate::repo::RepoResult;
 
 pub const MAX_SETTINGS_JSON: usize = 32 * 1024;
+pub const MAX_CATALOG_CACHE_JSON: usize = 4 * 1024 * 1024;
+
+fn max_setting_bytes(key: &str) -> usize {
+    if matches!(
+        key,
+        "remote.seen"
+            | "remote.only"
+            | "sync.photo_baseline"
+            | "sync.desc_baseline"
+            | "catalog.billing_edits"
+            | "sync.last"
+    ) {
+        MAX_CATALOG_CACHE_JSON
+    } else {
+        MAX_SETTINGS_JSON
+    }
+}
 
 // The catalog uses opaque strings at the repository boundary. SQLite keeps
 // them JSON-encoded like the other application settings.
@@ -56,7 +73,7 @@ pub fn set_setting(conn: &Connection, key: &str, value: Option<String>) -> RepoR
             } else {
                 json
             };
-            if json.len() > MAX_SETTINGS_JSON {
+            if json.len() > max_setting_bytes(key) {
                 return Err("setting document is too large".to_string());
             }
             serde_json::from_str::<serde_json::Value>(&json)
@@ -519,5 +536,24 @@ mod pull_tests {
         let mut conn = conn;
         assert!(apply_stock_pull(&mut conn, Some("1"), "1", &[]).is_err());
         assert!(apply_stock_pull(&mut conn, Some("1"), "2", &[]).is_ok());
+    }
+
+    #[test]
+    fn catalog_cache_keys_allow_large_json_while_normal_settings_stay_capped() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute("CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT)", []).unwrap();
+        let large = format!("{{\"items\":\"{}\"}}", "x".repeat(MAX_SETTINGS_JSON + 1024));
+        assert!(set_setting(&conn, "backup", Some(large.clone())).unwrap_err().contains("too large"));
+        for key in [
+            "remote.seen",
+            "remote.only",
+            "sync.photo_baseline",
+            "sync.desc_baseline",
+            "catalog.billing_edits",
+            "sync.last",
+        ] {
+            set_setting(&conn, key, Some(large.clone())).unwrap();
+            assert_eq!(get_setting(&conn, key).unwrap().as_deref(), Some(large.as_str()));
+        }
     }
 }

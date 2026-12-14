@@ -421,8 +421,12 @@ fn upsert_user(
 ) -> Result<i64, String> {
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
     let actor = state.auth.authorize(&conn, "upsert_user", session.as_deref())?;
+    let is_edit = user.id.is_some();
     let out = repo::upsert_user(&conn, &user)?;
-    auth::audit(&conn, actor, "upsert_user", format!("user {} ({}, {})", user.name, user.role, if user.id.is_some() { "edited" } else { "added" }));
+    if is_edit {
+        state.auth.revoke_user_sessions(out);
+    }
+    auth::audit(&conn, actor, "upsert_user", format!("user {} ({}, {})", user.name, user.role, if is_edit { "edited" } else { "added" }));
     Ok(out)
 }
 
@@ -445,9 +449,11 @@ fn verify_pin(
 }
 
 #[tauri::command]
-fn logout(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    // The window has a single operator at a time, so locking ends every desktop session.
-    state.auth.clear_sessions();
+fn logout(state: tauri::State<'_, AppState>, session: Option<String>) -> Result<(), String> {
+    // Only revoke the caller's session so active LAN POS sessions stay signed in.
+    if let Some(token) = session.as_deref() {
+        state.auth.end_session(token);
+    }
     Ok(())
 }
 
@@ -940,6 +946,74 @@ fn restore_backup(
     result
 }
 
+/// Keychain entries written by the web layer (see `connection.ts` and
+/// `cryptoStore.ts`). The account link must go, or the next start pulls the
+/// marketplace catalog straight back in.
+const KEYCHAIN_ACCOUNT_LINK: &str = "mytowncart.integration";
+const KEYCHAIN_RECOVERY_KEY: &str = "backup.recovery-key";
+
+/// Owner-only factory reset. Unlinks the MyTownCart account, closes the
+/// database, deletes it with photos and local safety copies, and optionally
+/// forgets the backup recovery key. Backup files in the owner's backup folder
+/// are never touched. The app must restart afterwards (`restart_app`); until
+/// then the shared connection points at an empty in-memory database, so a
+/// stray write from a sync already in flight lands nowhere.
+#[tauri::command]
+fn reset_all_data(
+    state: tauri::State<'_, AppState>,
+    remove_recovery_key: bool,
+    session: Option<String>,
+) -> Result<(), String> {
+    {
+        let conn = state.conn.lock().map_err(|e| e.to_string())?;
+        state.auth.authorize(&conn, "reset_all_data", session.as_deref())?;
+    }
+    if state.restoring.swap(true, Ordering::SeqCst) {
+        return Err("a restore or reset is already running".to_string());
+    }
+    let result = (|| {
+        keychain::delete(KEYCHAIN_ACCOUNT_LINK)
+            .map_err(|e| format!("cannot disconnect the MyTownCart account: {e}"))?;
+        if remove_recovery_key {
+            keychain::delete(KEYCHAIN_RECOVERY_KEY)
+                .map_err(|e| format!("cannot remove the recovery key: {e}"))?;
+        }
+        {
+            let mut conn = state.conn.lock().map_err(|e| e.to_string())?;
+            let placeholder = rusqlite::Connection::open_in_memory().map_err(|e| e.to_string())?;
+            // Dropping the old connection closes the database file (required on Windows).
+            drop(std::mem::replace(&mut *conn, placeholder));
+        }
+        backup::reset_data_dir(&state.data_dir, &state.db_path, &media::photos_dir(&state.data_dir))?;
+        state.auth.clear_sessions();
+        Ok(())
+    })();
+    if let Err(err) = result {
+        if state.db_path.exists() {
+            // The database was not deleted: reconnect to it so the app keeps
+            // working and the owner can retry (sessions are still intact).
+            if let Ok(fresh) = db::open(&state.db_path) {
+                if let Ok(mut conn) = state.conn.lock() {
+                    *conn = fresh;
+                }
+            }
+            state.restoring.store(false, Ordering::SeqCst);
+            return Err(err);
+        }
+        // The database is already gone; clear sessions, keep `restoring` set,
+        // and signal the UI to ask for a restart rather than returning to idle.
+        state.auth.clear_sessions();
+        return Err(format!("restart_required:{err}"));
+    }
+    Ok(())
+}
+
+/// Restart the app (after a reset the next start creates a fresh database).
+#[tauri::command]
+fn restart_app(app: tauri::AppHandle) {
+    app.request_restart();
+}
+
 // ---------------------------------------------------------------------------
 // Phase 3 Smart-Merchant Commands
 // ---------------------------------------------------------------------------
@@ -1307,6 +1381,8 @@ pub fn run(driver_script: Option<String>) {
             read_backup_raw,
             write_backup_raw,
             restore_backup,
+            reset_all_data,
+            restart_app,
             upsert_batch,
             list_batches_for_item,
             list_expiring_batches,

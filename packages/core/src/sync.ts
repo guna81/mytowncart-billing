@@ -52,13 +52,17 @@ export function chunkMoves<T>(moves: readonly T[], max: number): T[][] {
 export function remoteHashOf(input: PublishItemInput): string | null {
   if (input.marketplaceCategoryId === null) return null;
   return contentHash({
-    name: input.name,
+    name: input.name.trim(),
     pricePaise: input.pricePaise,
     mrpPaise: input.mrpPaise,
     stockMilli: input.stockMilli,
     barcode: input.barcode,
     marketplaceCategoryId: input.marketplaceCategoryId,
     isActive: input.isActive,
+    description: input.description,
+    brand: input.brand,
+    customAttributes: input.customAttributes,
+    catalogEntryId: input.catalogEntryId,
   });
 }
 

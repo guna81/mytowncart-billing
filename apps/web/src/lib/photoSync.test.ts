@@ -52,6 +52,17 @@ describe("decidePhotoAction", () => {
     });
     expect(out).toBe("none");
   });
+  it("pushes when local main photo changed to an already-uploaded photo (Set as Main)", () => {
+    const seen = { r: "r1", l: "h1" };
+    expect(
+      decidePhotoAction({
+        remoteId: "r1",
+        remoteAt: null,
+        local: local("h2", "2026-11-10T10:00:00+05:30", "2026-11-10T10:00:00+05:30"),
+        seen,
+      }),
+    ).toBe("push");
+  });
 });
 
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
@@ -130,5 +141,26 @@ describe("syncPhotos", () => {
     const out = await run(remote("r1"));
     expect(out.pulled).toBe(0);
     expect(out.problems).toHaveLength(1);
+  });
+
+  it("promotes an existing non-main photo when MyTownCart switches back to it", async () => {
+    const { repo, itemId, run, remote, setDownload } = await setup();
+    await run(remote("r1")); // downloads JPEG as main
+    setDownload(JPEG2);
+    await run(remote("r2")); // downloads JPEG2 as main; JPEG is now non-main
+    setDownload(JPEG);
+    const out = await run(remote("r3")); // remote switches back to JPEG
+    expect(out.pulled).toBe(1);
+    const images = await repo.listItemImages(itemId);
+    expect(images).toHaveLength(2);
+    expect(images.find((i) => i.isMain)?.imageHash).toBe(await imageHash(JPEG));
+  });
+
+  it("prunes stale photo baseline entries for items no longer present in remote", async () => {
+    const { repo, run, remote } = await setup();
+    await repo.setAppSetting("sync.photo_baseline", JSON.stringify({ itm_999: { r: "old", l: "old" } }));
+    await run(remote("r1"));
+    const saved = JSON.parse((await repo.getAppSetting("sync.photo_baseline")) ?? "{}") as Record<string, unknown>;
+    expect(saved).not.toHaveProperty("itm_999");
   });
 });

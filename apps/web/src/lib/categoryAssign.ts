@@ -45,5 +45,8 @@ export async function assignMarketplaceCategory(
     description: item.description,
     brand: item.brand,
     customAttributes: item.customAttributes,
+    catalogEntryId: item.catalogEntryId,
+    variantGroup: item.variantGroup,
+    variantOptions: item.variantOptions,
   });
 }

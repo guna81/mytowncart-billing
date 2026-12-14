@@ -216,6 +216,20 @@ describe("publishService", () => {
     // Item modified compared to its published content hash
     const changedItem = { ...liveItem, pricePaise: 9999 };
     expect(getItemPublishStatus(changedItem, true, "cat-1").status).toBe("changed");
+
+    // Published item with brand/description/customAttributes matches planPublish hash
+    const repo2 = new MemoryRepository();
+    const cat2 = await repo2.upsertCategory({ name: "Groceries" });
+    await repo2.setCategoryMarketplaceId(cat2, "cat-1");
+    const richId = await repo2.upsertItem({
+      name: "Rich Item", barcode: "999", categoryId: cat2, unitKind: "count",
+      pricePaise: 1500, mrpPaise: 2000, taxRateBp: 0, openingStockMilli: 5000,
+      isActive: true, brand: "Acme", description: "<p>Nice</p>", customAttributes: { Pack: "1kg" },
+    });
+    const richItem = (await repo2.listItems({ activeOnly: false })).find((i) => i.id === richId)!;
+    await publishCatalogItems(repo2, mockConnector(), [richItem], true, { uploadPhotos: false });
+    const publishedRich = (await repo2.listItems({ activeOnly: false })).find((i) => i.id === richId)!;
+    expect(getItemPublishStatus(publishedRich, true, "cat-1").status).toBe("live");
   });
 
   it("publishes multi-images for ready items and tracks upload status", async () => {

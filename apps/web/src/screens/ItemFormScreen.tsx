@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import {
@@ -12,6 +12,7 @@ import {
   parsePaise,
   parseQty,
   groupMarketplaceCategories,
+  stockUnitsOf,
   suggestCategoryForItem,
   UNIT_KINDS,
   type UnitKind,
@@ -21,9 +22,11 @@ import { PageHeader } from "../components/ui";
 import { t, type I18nKey } from "../i18n";
 import { looksLikeHtml, plainToHtml, richTextToPlain } from "../lib/richText";
 import { triggerImmediateSync } from "../lib/autoSync";
-import { loadConnection } from "../lib/connection";
+import { loadBillingEdits, markBillingEdit, type BillingEditMode } from "../lib/billingEdits";
+import { isMarketplaceSignedIn, loadConnection, subscribeToMarketplaceSession } from "../lib/connection";
 import { getConnector } from "../lib/marketplace";
-import { getRepository } from "../lib/repository";
+import { getRepository, isLanServer } from "../lib/repository";
+import { useIsOwner } from "../lib/roles";
 import { confirmAction } from "../lib/shell";
 import { useAppStore } from "../store/appStore";
 import type { SharedCatalogEntry } from "@mytowncart-billing/connector-mytowncart";
@@ -69,6 +72,15 @@ export function ItemFormScreen() {
   const [loadedIsPlain, setLoadedIsPlain] = useState(false);
   // A plain item already on MyTownCart can't become a group without a duplicate listing there.
   const [loadedPublished, setLoadedPublished] = useState(false);
+  // The item as loaded, to tell which MyTownCart fields the seller changed.
+  const loadedItem = useRef<Item | null>(null);
+  // A new item already saved by a "Save in Billing & MyTownCart" whose publish
+  // step failed: a retry updates it instead of creating a second item.
+  const createdId = useRef<number | null>(null);
+  // How an earlier edit of this linked item was saved (see lib/billingEdits).
+  const [billingEdit, setBillingEdit] = useState<BillingEditMode | null>(null);
+  const isConnected = useSyncExternalStore(subscribeToMarketplaceSession, isMarketplaceSignedIn);
+  const canSendItem = useIsOwner() && isConnected && !isLanServer();
   const [plainStock, setPlainStock] = useState("0");
   const originalSiblings = useRef<Item[]>([]);
   const hasVariants = variantRows.length > 1;
@@ -204,6 +216,8 @@ export function ItemFormScreen() {
         const item = await repo.getItem(editId);
         if (item) {
           setLoadedPublished(item.remoteProductId !== null);
+          loadedItem.current = { ...item };
+          setBillingEdit((await loadBillingEdits(repo))[String(item.id)] ?? null);
           setCatalogEntryId(item.catalogEntryId ?? null);
           if (item.variantGroup) {
             const siblings = (await repo.listItems({})).filter((i) => i.variantGroup === item.variantGroup);
@@ -263,9 +277,21 @@ export function ItemFormScreen() {
     [name, mappedMtcName, mtcCategories],
   );
 
-  const submit = async (e: FormEvent) => {
+  // Grouped variants already on MyTownCart are still edited there.
+  const lockedGroup = loadedPublished && variantGroup !== "";
+  const loadedState = loadedItem.current?.publishState ?? null;
+  // "Save in Billing & MyTownCart": publishes a new or active local item, or
+  // updates the listing of a linked one. Grouped variants are made in MyTownCart.
+  const showSaveBoth = canSendItem && !hasVariants && !lockedGroup &&
+    (loadedPublished || (isActive && (editId === null || loadedState === "local_only")));
+
+  const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (loadedPublished) return;
+    void save("billing");
+  };
+
+  const save = async (target: "billing" | "both") => {
+    if (lockedGroup) return;
     setError(null);
     const pricePaise = parsePaise(price || "0");
     const mrpPaise = parsePaise(mrp || "0");
@@ -285,6 +311,17 @@ export function ItemFormScreen() {
       });
       if (bad) return setError(t("item_form.variants.error_price"));
     }
+    const publishing = target === "both" && !loadedPublished;
+    if (publishing) {
+      if (unitKind !== "count") return setError("Only per-piece items can be published to MyTownCart.");
+      if (pricePaise === null || pricePaise <= 0) return setError("Price must be greater than zero to publish to MyTownCart.");
+      if (editId === null && createdId.current === null && (openingMilli === null || stockUnitsOf(openingMilli) === null)) {
+        return setError("Opening stock must be a whole number of pieces to publish to MyTownCart.");
+      }
+      const mapped = mtcCategories.some((c) => c.id === mtcChoice) ||
+        categories.some((c) => c.id === categoryId && c.marketplaceCategoryId !== null);
+      if (!mapped) return setError(t("item_form.save_both_need_category"));
+    }
 
     setBusy(true);
     try {
@@ -296,7 +333,7 @@ export function ItemFormScreen() {
       // A MyTownCart category was picked: reuse (or create) the local category of
       // that name and map it, so the item can be published without a second step.
       const mtcPick = mtcCategories.find((c) => c.id === mtcChoice);
-      if (mtcPick) {
+      if (!mappedMtcName && mtcPick) {
         if (finalCategoryId === null) {
           const match =
             categories.find((c) => c.marketplaceCategoryId === mtcPick.id) ??
@@ -371,7 +408,7 @@ export function ItemFormScreen() {
 
       if (pricePaise === null || openingMilli === null) return; // unreachable: validated above
       const savedItemId = await repo.upsertItem({
-        id: editId ?? undefined,
+        id: editId ?? createdId.current ?? undefined,
         name: name.trim(),
         barcode: barcode.trim(),
         brand: brand.trim(),
@@ -385,18 +422,41 @@ export function ItemFormScreen() {
         pricePaise,
         mrpPaise,
         taxRateBp: taxBp,
-        openingStockMilli: editId === null ? openingMilli : 0,
+        openingStockMilli: editId === null && createdId.current === null ? openingMilli : 0,
         isActive,
         hsnCode: hsnCode.trim(),
         costPricePaise,
       });
 
-      if (editId === null && photos.length > 0) {
-        for (const p of photos) {
-          if (p.bytes) {
+      const firstSave = editId === null && createdId.current === null;
+      if (editId === null) createdId.current = savedItemId;
+      const unsavedPhotos = photos.filter((p) => p.bytes !== undefined);
+      if (unsavedPhotos.length > 0) {
+        const existingImages = firstSave ? [] : await repo.listItemImages(savedItemId);
+        const existingHashes = new Set(existingImages.map((img) => img.imageHash));
+        for (const p of unsavedPhotos) {
+          if (p.bytes && !existingHashes.has(p.hash)) {
             await repo.addItemImage(savedItemId, p.bytes, p.hash, p.isMain);
+            existingHashes.add(p.hash);
           }
         }
+        await loadPhotos(savedItemId);
+      }
+
+      const before = loadedItem.current;
+      if (publishing && isActive) {
+        await repo.queueLocalItem(savedItemId);
+        // Once MyTownCart creates the listing, the same sync sends its photos,
+        // and the first photo makes it live (no separate review step).
+        await markBillingEdit(repo, [savedItemId], "send");
+      } else if (target === "both" && loadedPublished) {
+        await markBillingEdit(repo, [savedItemId], "send");
+      } else if (loadedPublished && before !== null && (
+        before.name !== name.trim() || before.pricePaise !== pricePaise ||
+        description !== originalDescription.current.text)) {
+        // Billing-only change to a field MyTownCart also has: stop the pull
+        // from copying MyTownCart's value back over it.
+        await markBillingEdit(repo, [savedItemId], "local");
       }
 
       bumpDataVersion();
@@ -440,7 +500,6 @@ export function ItemFormScreen() {
         return;
       }
       const hash = await imageHash(bytes);
-        if (!hash) throw new Error("Could not verify the downloaded photo.");
       if (hash === null) {
         setError(t("common.error", { message: "this browser cannot verify photos" }));
         return;
@@ -448,14 +507,15 @@ export function ItemFormScreen() {
       validNewPhotos.push({ bytes, hash });
     }
 
-    if (editId !== null) {
+    const activeId = editId ?? createdId.current;
+    if (activeId !== null) {
       for (let i = 0; i < validNewPhotos.length; i++) {
         const p = validNewPhotos[i];
         if (!p) continue;
         const isFirst = photos.length === 0 && i === 0;
-        await getRepository().addItemImage(editId, p.bytes, p.hash, isFirst);
+        await getRepository().addItemImage(activeId, p.bytes, p.hash, isFirst);
       }
-      await loadPhotos(editId);
+      await loadPhotos(activeId);
       bumpDataVersion();
     } else {
       const added = validNewPhotos.map((p, idx) => ({
@@ -471,9 +531,10 @@ export function ItemFormScreen() {
   };
 
   const setAsMain = async (photo: { id: string | number; isMain: boolean }) => {
-    if (editId !== null && typeof photo.id === "number") {
+    const activeId = editId ?? createdId.current;
+    if (activeId !== null && typeof photo.id === "number") {
       await getRepository().setItemImageMain(photo.id);
-      await loadPhotos(editId);
+      await loadPhotos(activeId);
       bumpDataVersion();
     } else {
       setPhotos((prev) =>
@@ -488,13 +549,14 @@ export function ItemFormScreen() {
   const removePhoto = async (photo?: { id: string | number; isMain: boolean; url: string }) => {
     const target = photo ?? photos[0];
     if (!target) return;
-    if (editId !== null && typeof target.id === "number") {
+    const activeId = editId ?? createdId.current;
+    if (activeId !== null && typeof target.id === "number") {
       await getRepository().deleteItemImage(target.id);
-      await loadPhotos(editId);
+      await loadPhotos(activeId);
       bumpDataVersion();
-    } else if (editId !== null && target.id === "legacy") {
-      await getRepository().clearItemPhoto(editId);
-      await loadPhotos(editId);
+    } else if (activeId !== null && target.id === "legacy") {
+      await getRepository().clearItemPhoto(activeId);
+      await loadPhotos(activeId);
       bumpDataVersion();
     } else {
       URL.revokeObjectURL(target.url);
@@ -620,6 +682,7 @@ export function ItemFormScreen() {
                 value={isCreatingCategory ? "__NEW__" : (categoryId ?? "")}
                 onChange={(e) => {
                   const v = e.target.value;
+                  setMtcChoice("");
                   if (v === "__NEW__") {
                     setIsCreatingCategory(true);
                     setCategoryId(null);
@@ -1119,6 +1182,14 @@ export function ItemFormScreen() {
           </div>
         ) : null}
 
+        {loadedPublished && !lockedGroup && (
+          <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900" data-testid="item-linked-note">
+            <p>{t("item_form.linked_note")}</p>
+            {billingEdit === "local" && <p className="mt-1 font-medium">{t("item_form.linked_local")}</p>}
+            {billingEdit === "send" && <p className="mt-1 font-medium">{t("item_form.linked_send")}</p>}
+          </div>
+        )}
+
         {/* Real Sticky Footer: same width, border-top, matches card, no overlapping */}
         <div className="sticky bottom-0 z-20 rounded-xl border border-gray-200 bg-white/95 px-6 py-4 backdrop-blur-xs flex items-center justify-between gap-3 shadow-sm">
           <div>
@@ -1145,15 +1216,28 @@ export function ItemFormScreen() {
             >
               {t("common.cancel")}
             </button>
-            {loadedPublished && <p className="text-sm text-gray-600">{t("mtc.edit_on_marketplace")}</p>}
+            {lockedGroup && <p className="text-sm text-gray-600">{t("mtc.edit_on_marketplace")}</p>}
             <button
               type="submit"
               data-testid="item-save"
-              disabled={busy || loadedPublished}
-              className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors shadow-xs"
+              disabled={busy || lockedGroup}
+              className={showSaveBoth
+                ? "rounded-lg border border-blue-600 bg-white px-4 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50 transition-colors shadow-2xs"
+                : "rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors shadow-xs"}
             >
-              {t("common.save")}
+              {showSaveBoth ? t("item_form.save_billing") : t("common.save")}
             </button>
+            {showSaveBoth && (
+              <button
+                type="button"
+                data-testid="item-save-both"
+                disabled={busy}
+                onClick={() => void save("both")}
+                className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors shadow-xs"
+              >
+                {t("item_form.save_both")}
+              </button>
+            )}
           </div>
         </div>
       </form>

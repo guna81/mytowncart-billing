@@ -216,7 +216,7 @@ fn handle_http_request(
             let _ = request.respond(Response::from_string(err).with_status_code(403));
             return;
         }
-        let response = marketplace_request(&mut request, &url_str, path);
+        let response = marketplace_request(state, &mut request, &url_str, path);
         let _ = request.respond(response);
         return;
     }
@@ -365,7 +365,37 @@ fn is_loopback_url(url: &str) -> bool {
     matches!(name, "localhost" | "127.0.0.1")
 }
 
-fn marketplace_request(request: &mut Request, url: &str, path: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+fn verify_lan_poll_seller_binding(
+    state: &AppState,
+    data: &serde_json::Value,
+) -> Result<Option<String>, (u16, &'static str)> {
+    let seller_id = data
+        .get("seller")
+        .and_then(|s| s.get("id"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let bound = match state.conn.lock() {
+        Ok(conn) => crate::sync::get_setting(&conn, "catalog.seller"),
+        Err(_) => return Err((500, "Could not access the database.")),
+    };
+    match bound {
+        Ok(Some(existing)) if !existing.is_empty() => {
+            if seller_id.as_deref() != Some(existing.as_str()) {
+                return Err((
+                    409,
+                    "Billing is set up for a different MyTownCart shop. Sign in to that shop to resume.",
+                ));
+            }
+        }
+        Err(_) => return Err((500, "Could not verify the bound shop.")),
+        _ => {}
+    }
+    Ok(seller_id)
+}
+
+fn marketplace_request(state: &AppState, request: &mut Request, url: &str, path: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     fn error(status: u16, message: &str) -> Response<std::io::Cursor<Vec<u8>>> {
         Response::from_string(message).with_status_code(status)
     }
@@ -443,7 +473,17 @@ fn marketplace_request(request: &mut Request, url: &str, path: &str) -> Response
     if suffix == "/connect/poll/" && status == 200 {
         let mut data: serde_json::Value = match serde_json::from_slice(&bytes) { Ok(v) => v, Err(_) => return error(502, "Invalid marketplace response.") };
         let Some(secret) = data.get("token").and_then(|v| v.as_str()) else { return error(502, "Marketplace did not issue a token.") };
-        let saved = serde_json::json!({"token": secret, "sellerName": data["seller"]["name"], "sellerIsApproved": data["seller"]["is_approved"], "scopes": data["scopes"]});
+        let seller_id = match verify_lan_poll_seller_binding(state, &data) {
+            Ok(id) => id,
+            Err((code, msg)) => return error(code, msg),
+        };
+        let saved = serde_json::json!({
+            "token": secret,
+            "sellerId": seller_id,
+            "sellerName": data["seller"]["name"],
+            "sellerIsApproved": data["seller"]["is_approved"],
+            "scopes": data["scopes"]
+        });
         if crate::keychain::set(MARKETPLACE_KEY, &saved.to_string()).is_err() {
             return error(500, "Could not save the marketplace connection in the credential store. Please connect again.");
         }
@@ -803,8 +843,12 @@ pub fn dispatch_invoke(
         "upsert_user" => {
             let user: repo::UserPayload = get_arg(&args, "user", "user")?;
             let conn = state.conn.lock().map_err(|e| e.to_string())?;
+            let is_edit = user.id.is_some();
             let id = repo::upsert_user(&conn, &user)?;
-            crate::auth::audit(&conn, actor, "upsert_user", format!("user {} ({}, {})", user.name, user.role, if user.id.is_some() { "edited" } else { "added" }));
+            if is_edit {
+                state.auth.revoke_user_sessions(id);
+            }
+            crate::auth::audit(&conn, actor, "upsert_user", format!("user {} ({}, {})", user.name, user.role, if is_edit { "edited" } else { "added" }));
             serde_json::to_value(id).map_err(|e| e.to_string())
         }
         "verify_pin" => {
@@ -1114,5 +1158,102 @@ mod tests {
             .unwrap();
         assert_eq!((uid, action.as_str()), (owner, "upsert_user"));
         assert!(details.contains("Priya") && !details.contains("2222"));
+    }
+
+    #[test]
+    fn upsert_user_edit_revokes_target_user_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("t.db");
+        crate::db::migrate(&db).unwrap();
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let _owner = repo::upsert_user(
+            &conn,
+            &repo::UserPayload { id: None, name: "Owner".into(), role: "owner".into(), pin: "1111".into(), is_active: true, created_at: "x".into() },
+        )
+        .unwrap();
+        let cashier = repo::upsert_user(
+            &conn,
+            &repo::UserPayload { id: None, name: "Cashier".into(), role: "cashier".into(), pin: "2222".into(), is_active: true, created_at: "x".into() },
+        )
+        .unwrap();
+        let state = AppState {
+            data_dir: dir.path().to_path_buf(),
+            db_path: db,
+            conn: Arc::new(Mutex::new(conn)),
+            restoring: Arc::new(AtomicBool::new(false)),
+            auth: Arc::new(crate::auth::Auth::default()),
+        };
+        let owner_token = {
+            let c = state.conn.lock().unwrap();
+            crate::auth::login(&state.auth, &c, "1111", None).unwrap().unwrap()["sessionToken"].as_str().unwrap().to_string()
+        };
+        let cashier_token = {
+            let c = state.conn.lock().unwrap();
+            crate::auth::login(&state.auth, &c, "2222", None).unwrap().unwrap()["sessionToken"].as_str().unwrap().to_string()
+        };
+        assert!(state.auth.session(&cashier_token).is_some());
+
+        // Deactivate cashier via LAN dispatch_invoke
+        let edit = serde_json::json!({"user": {"id": cashier, "name": "Cashier", "role": "cashier", "pin": "", "isActive": false, "createdAt": "x"}});
+        dispatch_invoke(&state, "upsert_user", edit, Some(&owner_token)).unwrap();
+
+        assert!(state.auth.session(&cashier_token).is_none());
+        assert!(state.auth.session(&owner_token).is_some());
+    }
+
+    #[test]
+    fn lan_poll_rejects_mismatched_seller_binding() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("t.db");
+        crate::db::migrate(&db).unwrap();
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        crate::sync::set_setting(&conn, "catalog.seller", Some("seller-1".into())).unwrap();
+        let state = AppState {
+            data_dir: dir.path().to_path_buf(),
+            db_path: db,
+            conn: Arc::new(Mutex::new(conn)),
+            restoring: Arc::new(AtomicBool::new(false)),
+            auth: Arc::new(crate::auth::Auth::default()),
+        };
+        let same = serde_json::json!({"token": "t", "seller": {"id": "seller-1", "name": "Shop 1"}});
+        assert_eq!(verify_lan_poll_seller_binding(&state, &same).unwrap(), Some("seller-1".into()));
+
+        let other = serde_json::json!({"token": "t", "seller": {"id": "seller-2", "name": "Shop 2"}});
+        assert_eq!(verify_lan_poll_seller_binding(&state, &other).unwrap_err().0, 409);
+
+        let missing = serde_json::json!({"token": "t", "seller": {"name": "No ID"}});
+        assert_eq!(verify_lan_poll_seller_binding(&state, &missing).unwrap_err().0, 409);
+    }
+
+    #[test]
+    fn cashier_cannot_overwrite_catalog_seller_setting() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("t.db");
+        crate::db::migrate(&db).unwrap();
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        repo::upsert_user(
+            &conn,
+            &repo::UserPayload { id: None, name: "Owner".into(), role: "owner".into(), pin: "1111".into(), is_active: true, created_at: "x".into() },
+        )
+        .unwrap();
+        repo::upsert_user(
+            &conn,
+            &repo::UserPayload { id: None, name: "Cashier".into(), role: "cashier".into(), pin: "2222".into(), is_active: true, created_at: "x".into() },
+        )
+        .unwrap();
+        let state = AppState {
+            data_dir: dir.path().to_path_buf(),
+            db_path: db,
+            conn: Arc::new(Mutex::new(conn)),
+            restoring: Arc::new(AtomicBool::new(false)),
+            auth: Arc::new(crate::auth::Auth::default()),
+        };
+        let cashier_token = {
+            let c = state.conn.lock().unwrap();
+            crate::auth::login(&state.auth, &c, "2222", None).unwrap().unwrap()["sessionToken"].as_str().unwrap().to_string()
+        };
+        let args = serde_json::json!({"key": "catalog.seller", "value": "attacker-shop"});
+        assert!(dispatch_invoke(&state, "set_app_setting", args.clone(), None).is_err());
+        assert!(dispatch_invoke(&state, "set_app_setting", args, Some(&cashier_token)).is_err());
     }
 }

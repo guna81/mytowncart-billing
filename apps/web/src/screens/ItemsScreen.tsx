@@ -10,10 +10,12 @@ import {
   parseItemsCsv,
   type CsvRowError,
 } from "@mytowncart-billing/core";
-import type { Item } from "@mytowncart-billing/storage";
+import type { Category, Item } from "@mytowncart-billing/storage";
+import { PublishCategoryModal } from "../components/PublishCategoryModal";
 import { EmptyState, PageHeader } from "../components/ui";
 import { t } from "../i18n";
 import { SYNC_LAST_KEY, triggerImmediateSync } from "../lib/autoSync";
+import { loadBillingEdits, markBillingEdit, type BillingEdits } from "../lib/billingEdits";
 import { isMarketplaceSignedIn, subscribeToMarketplaceSession } from "../lib/connection";
 import { getRepository, isLanServer } from "../lib/repository";
 import { useIsOwner } from "../lib/roles";
@@ -87,12 +89,33 @@ export function ItemsScreen() {
   const [sendingItem, setSendingItem] = useState<number | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   const [draftProblems, setDraftProblems] = useState<Record<number, string>>({});
+  const [billingEdits, setBillingEdits] = useState<BillingEdits>({});
+  const [categories, setCategories] = useState<Category[]>([]);
+  // The item whose MyTownCart category is being chosen in the popup.
+  const [categoryFor, setCategoryFor] = useState<Item | null>(null);
+
+  /** Publishing needs the item's category mapped to a MyTownCart category. */
+  const hasMarketplaceCategory = (item: Item) =>
+    item.categoryId !== null &&
+    categories.some((c) => c.id === item.categoryId && c.marketplaceCategoryId !== null);
+
+  // Queue the item, and mark it so the sync that creates the listing also sends
+  // its photos; the first photo makes it live (no review step in MyTownCart).
+  const publishItem = async (itemId: number) => {
+    const repo = getRepository();
+    await repo.queueLocalItem(itemId);
+    await markBillingEdit(repo, [itemId], "send");
+  };
 
   const sendLocalItem = async (item: Item) => {
     setSendError(null);
+    if (!hasMarketplaceCategory(item)) {
+      setCategoryFor(item);
+      return;
+    }
     setSendingItem(item.id);
     try {
-      await getRepository().queueLocalItem(item.id);
+      await publishItem(item.id);
       bumpDataVersion();
       triggerImmediateSync(true);
     } catch (err) {
@@ -100,6 +123,15 @@ export function ItemsScreen() {
     } finally {
       setSendingItem(null);
     }
+  };
+
+  // Saves the chosen category, then publishes the item if it is not queued yet.
+  // Errors propagate so the popup can show them.
+  const finishCategory = async (item: Item) => {
+    if (item.publishState === "local_only") await publishItem(item.id);
+    setCategoryFor(null);
+    bumpDataVersion();
+    triggerImmediateSync(true);
   };
 
   const refresh = useCallback(async () => {
@@ -113,6 +145,8 @@ export function ItemsScreen() {
       filter.activeOnly = false;
     }
     setItems(await repo.listItems(filter));
+    setCategories(await repo.listCategories());
+    setBillingEdits(await loadBillingEdits(repo));
     try {
       const saved = await repo.getAppSetting(SYNC_LAST_KEY);
       const issues = saved ? JSON.parse(saved).outcome?.draftProblems : undefined;
@@ -244,6 +278,13 @@ export function ItemsScreen() {
   return (
     <div>
       {sendError && <p role="alert" className="rounded border border-red-200 p-3 text-sm text-red-700">{sendError}</p>}
+      <PublishCategoryModal
+        item={categoryFor}
+        categories={categories}
+        confirmLabel={categoryFor?.publishState === "local_only" ? t("publish_cat.publish_btn") : t("publish_cat.save_btn")}
+        onClose={() => setCategoryFor(null)}
+        onDone={finishCategory}
+      />
       <PageHeader
         title={t("items.title")}
         actions={
@@ -473,6 +514,16 @@ export function ItemsScreen() {
                       {item.publishState === "queued" && typeof draftProblems[item.id] === "string" && (
                         <p className="mt-1 text-xs text-amber-800">{draftProblems[item.id]}</p>
                       )}
+                      {item.remoteProductId !== null && billingEdits[String(item.id)] === "local" && (
+                        <p className="mt-1 text-xs text-gray-600" data-testid={`item-billing-only-${item.id}`}>
+                          {t("items.billing_only")}
+                        </p>
+                      )}
+                      {item.remoteProductId !== null && billingEdits[String(item.id)] === "send" && (
+                        <p className="mt-1 text-xs text-blue-700" data-testid={`item-sending-${item.id}`}>
+                          {typeof draftProblems[item.id] === "string" ? draftProblems[item.id] : t("items.sending_changes")}
+                        </p>
+                      )}
                     </td>
                   ) : null}
                   <td className="px-3 py-2">
@@ -492,10 +543,14 @@ export function ItemsScreen() {
                           {t("items.send_marketplace")}
                         </button>
                       )}
-                      {canSendItem && item.isActive && item.publishState === "queued" && (
-                        <Link to="/mytowncart" className="text-sm text-blue-600 hover:underline">
-                          {t("items.review_marketplace")}
-                        </Link>
+                      {canSendItem && item.isActive && item.publishState === "queued" &&
+                        !hasMarketplaceCategory(item) && (
+                        <button type="button"
+                          className="text-sm font-medium text-amber-700 hover:underline"
+                          onClick={() => setCategoryFor(item)}
+                          data-testid={`item-choose-category-${item.id}`}>
+                          {t("publish_cat.choose_btn")}
+                        </button>
                       )}
                       <button
                         type="button"

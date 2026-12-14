@@ -54,7 +54,7 @@ export function decidePhotoAction(input: {
   const remoteChanged = seen.r !== remoteId;
   const localChanged = seen.l !== local.hash;
   if (remoteChanged && !localChanged) return "pull";
-  if (localChanged && !remoteChanged) return local.uploadedAt === null ? "push" : "none";
+  if (localChanged && !remoteChanged) return "push";
   if (!remoteChanged && !localChanged) return "none";
   // Both changed since the last look.
   const remoteTime = remoteAt === null ? NaN : Date.parse(remoteAt);
@@ -76,7 +76,11 @@ export async function syncPhotos(
   const result: PhotoSyncResult = { pulled: 0, pushed: 0, problems: [] };
   if (!remote.some((r) => r.mainImage !== undefined)) return result; // older server
   const baseline = await loadBaseline(repo);
-  const next: Baseline = { ...baseline };
+  const remoteIds = new Set(remote.map((r) => r.externalId));
+  const next: Baseline = {};
+  for (const [extId, entry] of Object.entries(baseline)) {
+    if (remoteIds.has(extId)) next[extId] = entry;
+  }
 
   for (const r of remote) {
     if (r.mainImage === undefined) continue;
@@ -97,8 +101,11 @@ export async function syncPhotos(
         const bytes = await connector.downloadImage(remoteMain.url);
         const hash = await imageHash(bytes);
         if (sniffImage(bytes) === null || hash === null) throw new Error("not a usable image");
-        if (!images.some((i) => i.imageHash === hash)) {
+        const existing = images.find((i) => i.imageHash === hash);
+        if (!existing) {
           await repo.addItemImage(itemId, bytes, hash, true);
+        } else if (!existing.isMain) {
+          await repo.setItemImageMain(existing.id);
         }
         // It came from MyTownCart: never send it back.
         await repo.recordImageUploads([{ itemId, imageHash: hash, uploadedAt: localIsoTimestamp(new Date()) }]);
@@ -126,6 +133,12 @@ export async function syncPhotos(
         }
       }
 
+      const seen = baseline[r.externalId];
+      if (remoteMain === null && main?.imageUploadedAt && seen?.r && seen.l === main.imageHash) {
+        // We just sent this photo and MyTownCart's read doesn't show it yet:
+        // keep the record of the upload, or the photo would come back as new.
+        continue;
+      }
       next[r.externalId] = { r: remoteMain?.id ?? null, l: main?.imageHash ?? null };
     } catch (err) {
       result.problems.push(`photo ${r.name ?? r.externalId}: ${err instanceof Error ? err.message : String(err)}`);
@@ -133,4 +146,54 @@ export async function syncPhotos(
   }
   await repo.setAppSetting(PHOTO_BASELINE_KEY, JSON.stringify(next));
   return result;
+}
+
+/**
+ * Upload every photo of a linked item that MyTownCart doesn't have yet (main
+ * first). Used by "Save in Billing & MyTownCart", an explicit send, so it does
+ * not preserve visibility: as on MyTownCart itself, the first photo of a listing
+ * hidden for having none makes it visible. Returns whether the listing is
+ * visible after the uploads (false when nothing was uploaded). Throws on the
+ * first failed upload; photos already sent stay acknowledged.
+ */
+export async function uploadUnsentPhotos(
+  repo: BillingRepository,
+  connector: MarketplaceConnector,
+  item: { id: number; photoFile: string; imageHash: string | null; imageUploadedAt: string | null },
+  externalId: string,
+): Promise<{ uploaded: number; visible: boolean }> {
+  const images = await repo.listItemImages(item.id);
+  const main = mainOf(images);
+  const baseline = await loadBaseline(repo);
+  const seen = baseline[externalId];
+  const pending = [...images]
+    .sort((a, b) => (b.isMain ? 1 : 0) - (a.isMain ? 1 : 0) || a.position - b.position)
+    .filter((img) => img.imageUploadedAt === null || (img.id === main?.id && seen !== undefined && seen.l !== img.imageHash));
+  let uploaded = 0;
+  let visible = false;
+  const send = async (bytes: Uint8Array, hash: string, isMain: boolean) => {
+    const blob = new Blob([bytes as BlobPart], { type: IMAGE_MIME[sniffImage(bytes) ?? "jpeg"] });
+    const sent = await connector.uploadImage(externalId, blob, isMain);
+    await repo.recordImageUploads([{ itemId: item.id, imageHash: hash, uploadedAt: localIsoTimestamp(new Date()) }]);
+    uploaded += 1;
+    if (sent?.isActive) visible = true;
+    // Remember the main photo as seen on both sides, so the next photo sync
+    // doesn't download the server's copy of it back.
+    const sentId = sent && typeof sent === "object" ? sent.imageId : undefined;
+    if (isMain && sentId) {
+      const baseline = await loadBaseline(repo);
+      baseline[externalId] = { r: sentId, l: hash };
+      await repo.setAppSetting(PHOTO_BASELINE_KEY, JSON.stringify(baseline));
+    }
+  };
+  if (images.length > 0) {
+    for (const img of pending) {
+      const photo = await repo.readItemImage(img.id);
+      if (photo && photo.imageHash === img.imageHash) await send(photo.bytes, img.imageHash, img.id === main?.id);
+    }
+  } else if (item.photoFile !== "" && item.imageHash !== null && item.imageUploadedAt === null) {
+    const photo = await repo.readItemPhoto(item.id);
+    if (photo && photo.imageHash === item.imageHash) await send(photo.bytes, item.imageHash, true);
+  }
+  return { uploaded, visible };
 }

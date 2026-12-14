@@ -65,3 +65,40 @@ export function getConnector(): MyTownCartConnector {
   }
   return connector;
 }
+
+/**
+ * Short-lived connector wired to an AbortSignal so device-code polling stops
+ * immediately when the screen unmounts or cancels.
+ */
+export function createAbortableConnector(signal: AbortSignal): MyTownCartConnector {
+  const baseFetch = isLanServer()
+    ? lanMarketplaceFetch
+    : (input: string, init?: RequestInit) => fetch(input, init);
+  return new MyTownCartConnector({
+    apiBaseUrl: MARKETPLACE_API_URL,
+    webBaseUrl: MARKETPLACE_WEB_URL,
+    appVersion: APP_VERSION,
+    variantGroups: variantSyncEnabled(),
+    getToken: currentToken,
+    ...(!isLanServer() ? { onUnauthorized: renewOrExpire } : {}),
+    fetch: (input, init) => {
+      if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+      return baseFetch(input, { ...init, signal });
+    },
+    sleep: (ms) => new Promise((resolve, reject) => {
+      if (signal.aborted) {
+        reject(new DOMException("Aborted", "AbortError"));
+        return;
+      }
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(new DOMException("Aborted", "AbortError"));
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      signal.addEventListener("abort", onAbort, { once: true });
+    }),
+  });
+}

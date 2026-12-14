@@ -24,7 +24,7 @@ vi.mock("../cryptoStore", () => ({
 }));
 vi.mock("../marketplace", () => ({ getConnector: () => connector }));
 
-const { ensureBackupKey, keyForBackup, keyMode, switchToManaged, switchToPrivate } = await import("./backupKey");
+const { ensureBackupKey, keyForBackup, keyMode, serverKeySetting, switchToManaged, switchToPrivate } = await import("./backupKey");
 
 const key = (fill: number) => new Uint8Array(20).fill(fill);
 const local = () => (localText === null ? null : parseRecoveryKey(localText));
@@ -96,11 +96,11 @@ describe("keyForBackup", () => {
     expect(local()).toEqual(key(9));
   });
 
-  it("respects a private choice made on another device", async () => {
+  it("refuses to silently upload when another device switched to private mode", async () => {
     localText = formatRecoveryKey(key(1));
     connector.putBackupKey.mockRejectedValue(new MarketplaceError("key_exists", "x", 409));
     connector.getBackupKey.mockResolvedValue({ mode: "private" });
-    expect(await keyForBackup()).toEqual(key(1));
+    await expect(keyForBackup()).rejects.toThrow("private_key_required");
     expect(await keyMode()).toBe("private");
   });
 
@@ -146,5 +146,20 @@ describe("switching modes", () => {
     await switchToManaged();
     expect(connector.putBackupKey).toHaveBeenCalledWith({ mode: "managed", key: key(5) }, { replace: true });
     expect(await keyMode()).toBe("managed");
+  });
+});
+
+describe("serverKeySetting", () => {
+  it("returns null when the server reports no backup key (404)", async () => {
+    connector.getBackupKey.mockResolvedValue(null);
+    expect(await serverKeySetting()).toBeNull();
+  });
+
+  it("propagates transient 5xx and network errors instead of returning null", async () => {
+    connector.getBackupKey.mockRejectedValue(new MarketplaceError("server_error", "Internal Server Error", 500));
+    await expect(serverKeySetting()).rejects.toMatchObject({ code: "server_error", status: 500 });
+
+    connector.getBackupKey.mockRejectedValue(new MarketplaceError("network_error", "Failed to fetch", 0));
+    await expect(serverKeySetting()).rejects.toMatchObject({ code: "network_error", status: 0 });
   });
 });

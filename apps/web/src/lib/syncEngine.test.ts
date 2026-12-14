@@ -109,6 +109,7 @@ describe("remote snapshot completeness", () => {
     await saveRemoteSeen([], now(), repo);
     expect(await loadRemoteSeen(now(), repo)).toEqual(new Map());
     await invalidateRemoteSeen(repo);
+    expect(await repo.getAppSetting("remote.seen")).toBeNull();
     expect(await loadRemoteSeen(now(), repo)).toBeNull();
   });
 });
@@ -149,7 +150,71 @@ describe("remote snapshots", () => {
     expect(await loadRemoteSeen(now(), repo)).toEqual(new Map([[link.externalId, link]]));
     await runSync({ repo, connector: fakeConnector(), now, isApproved: () => true }, { details: false, list: false });
     expect(await loadRemoteSeen(now(), repo)).toEqual(new Map());
-    expect(await getReconcileSnapshot(repo, now())).toEqual([expect.objectContaining({ kind: "missing_remote" })]);
+    // A complete listing without the linked item means it was deleted on MyTownCart.
+    expect(await repo.getItem(itemId)).toMatchObject({ publishState: "local_only", remoteProductId: null });
+    expect(await getReconcileSnapshot(repo, now())).toEqual([]);
+  });
+});
+
+describe("listings deleted on MyTownCart", () => {
+  it("puts the item back to Billing-only and resends its photo on the next publish", async () => {
+    const { repo, itemId } = await fixture();
+    await repo.setItemPhoto(itemId, new Uint8Array([0xff, 0xd8, 0xff]), "h1");
+    await repo.recordImageUploads([{ itemId, imageHash: "h1", uploadedAt: now().toISOString() }]);
+    const listed: RemoteItem = {
+      externalId: `itm_${itemId}`, productId: "p-1", variantId: "v-1", pricePaise: 1000, stockUnits: 10, isActive: true,
+    };
+    const run = (remote: RemoteItem[]) => runSync(
+      { repo, connector: fakeConnector({ listRemoteItems: async () => remote }), now, isApproved: () => true },
+      { details: false, list: false },
+    );
+    expect((await run([listed])).unlinkedItems).toBeUndefined();
+    expect(await repo.getItem(itemId)).toMatchObject({ remoteProductId: "p-1" });
+    const out = await run([]);
+    expect(out.unlinkedItems).toBe(1);
+    expect(out.problems).toEqual([]);
+    expect(await repo.getItem(itemId)).toMatchObject({
+      publishState: "local_only", remoteProductId: null, contentHash: null, imageUploadedAt: null,
+    });
+  });
+
+  it("keeps the link when the catalog read fails", async () => {
+    const { repo, itemId } = await fixture();
+    await runSync(
+      { repo, connector: fakeConnector({ listRemoteItems: () => Promise.reject(new Error("offline")) }), now, isApproved: () => true },
+      { details: false, list: false },
+    );
+    expect(await repo.getItem(itemId)).toMatchObject({ remoteProductId: "p-1" });
+  });
+
+  it("never unlinks an item linked after the run started", async () => {
+    const { repo, itemId } = await fixture();
+    // Simulate a publish landing while the listing is being read.
+    const connector = fakeConnector({
+      listRemoteItems: async () => {
+        await repo.recordPublish(
+          [{ itemId, state: "live", remoteProductId: "p-2", remoteVariantId: "v-2", contentHash: null }],
+          new Map(),
+        );
+        return [];
+      },
+    });
+    await runSync({ repo, connector, now, isApproved: () => true }, { details: false, list: false });
+    expect(await repo.getItem(itemId)).toMatchObject({ remoteProductId: "p-2" });
+  });
+
+  it("unlinks even when a local stock push was quarantined for the deleted listing", async () => {
+    const { repo, itemId } = await fixture();
+    await repo.adjustStock(itemId, -1000, "adjustment");
+    const connector = fakeConnector({
+      pushStock: async (moves) => moves.map((m) => ({
+        idempotencyKey: m.idempotencyKey, status: "error", clamped: false, newStockUnits: null, error: "not found",
+      })),
+      listRemoteItems: async () => [],
+    });
+    const out = await runSync({ repo, connector, now, isApproved: () => true }, { details: false, list: false });
+    expect(out.unlinkedItems).toBe(1);
+    expect(await repo.getItem(itemId)).toMatchObject({ publishState: "local_only", remoteProductId: null });
   });
 });
 
@@ -496,17 +561,163 @@ describe("runSync", () => {
     expect((await repo.findItemByBarcode("123456"))?.id).toBe(local);
     await repo.adjustStock(local, -1000, "adjustment");
     await repo.adjustStock(draft, -4000, "adjustment");
-    await repo.setItemActive(draft, false);
     await run();
     expect(sent).toHaveLength(2);
     expect(sent[0]).toEqual(sent[1]);
     expect(sent[1]).toEqual([expect.objectContaining({ name: "Connected", createHidden: true, isActive: false, stockUnits: 3 })]);
     expect(await repo.listOutbox("pending")).toEqual([expect.objectContaining({ deltaUnits: -4 })]);
-    expect(await repo.getItem(draft)).toMatchObject({ stockMilli: -1000, isActive: false });
+    expect(await repo.getItem(draft)).toMatchObject({ stockMilli: -1000, isActive: true });
     expect((await repo.getItem(draft))?.publishState).toBe("hidden");
     expect(await repo.getItem(local)).toMatchObject({ stockMilli: 2000, remoteProductId: null, publishState: "local_only" });
     await repo.setAppSetting("catalog.connected", "0");
     expect((await repo.listItems()).map((entry) => entry.id)).toEqual([local]);
+  });
+
+  it("skips archived queued drafts and rebuilds mutable draft fields after a network error", async () => {
+    const repo = new MemoryRepository();
+    const categoryId = await repo.upsertCategory({ name: "Snacks" });
+    await repo.setAppSetting("catalog.connected", "1");
+    await repo.setAppSetting("catalog.seller", "shop-1");
+    const editedId = await repo.upsertItem({
+      name: "Old Name", barcode: "", categoryId, unitKind: "count", pricePaise: 900, mrpPaise: 0,
+      taxRateBp: 0, openingStockMilli: 5000, isActive: true,
+    });
+    const archivedId = await repo.upsertItem({
+      name: "Archived Draft", barcode: "", categoryId, unitKind: "count", pricePaise: 900, mrpPaise: 0,
+      taxRateBp: 0, openingStockMilli: 2000, isActive: true,
+    });
+    await repo.queueLocalItem(editedId);
+    await repo.queueLocalItem(archivedId);
+    const sent: PublishItem[][] = [];
+    const connector = fakeConnector({
+      stockSnapshot: async (ids) => ({ epoch: "e1", watermark: 1, items: ids.map((externalId) => ({
+        externalId, variantId: "v-1", generation: 1, revision: 1, stockUnits: 5,
+      })) }),
+      upsertItems: async (items) => {
+        sent.push(items);
+        if (sent.length === 1) throw new Error("offline");
+        return items.map((input) => ({ externalId: input.externalId, productId: "p-1", variantId: "v-1", status: "created", visible: false, error: null }));
+      },
+    });
+    const run = () => runSync({ repo, connector, now, isApproved: () => true }, { serverCatalog: true, pullStock: false });
+    await run(); // fails offline, freezes openingStockMilli
+    // Edit name/price and adjust stock on editedId; archive archivedId.
+    await repo.upsertItem({
+      id: editedId, name: "New Name", barcode: "", categoryId, unitKind: "count", pricePaise: 1200, mrpPaise: 0,
+      taxRateBp: 0, openingStockMilli: 0, isActive: true,
+    });
+    await repo.adjustStock(editedId, -2000, "adjustment");
+    await repo.setItemActive(archivedId, false);
+    await run();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual([expect.objectContaining({ name: "New Name", pricePaise: 1200, stockUnits: 5 })]);
+    expect(await repo.getAppSetting(`catalog.draft.itm_${archivedId}`)).toBeNull();
+  });
+
+  it("does not silently discard pending POS sales during autoBootstrap on epoch rotation", async () => {
+    const { repo, itemId } = await fixture();
+    await repo.adjustStock(itemId, -2000, "adjustment"); // 8 units locally, 1 pending outbox row
+    const connector = fakeConnector({
+      pullStock: () => Promise.reject(new MarketplaceError("bootstrap_required", "Epoch rotated", 409)),
+      pushStock: (moves) => Promise.resolve(moves.map((m) => ({
+        idempotencyKey: m.idempotencyKey, status: "error" as const, clamped: false, newStockUnits: null, error: "stale_generation_or_identity",
+      }))),
+    });
+    const result = await runSync({ repo, connector, now, isApproved: () => true }, { stockOnly: true });
+    expect(result.problems.some((p) => p.includes("stock pull:"))).toBe(true);
+    expect(await repo.getAppSetting("sync.stock_bootstrap_required")).toBe("true");
+    // Local stock and pending POS sale must survive intact (not overwritten or quarantined).
+    expect((await repo.getItem(itemId))?.stockMilli).toBe(8000);
+    expect(await repo.listOutbox("pending")).toHaveLength(1);
+    expect(await repo.listOutbox("quarantined")).toHaveLength(0);
+  });
+
+  it("stops pushing stock on the first network error instead of issuing doomed requests", async () => {
+    const { repo, itemId } = await fixture();
+    const item2 = await repo.upsertItem({
+      name: "Second", barcode: "", categoryId: null, unitKind: "count", pricePaise: 1000, mrpPaise: 1000,
+      taxRateBp: 0, openingStockMilli: 5000, isActive: true,
+    });
+    await repo.recordPublish([{ itemId: item2, state: "live", remoteProductId: "p-2", remoteVariantId: "v-2", contentHash: null }], new Map());
+    await repo.adjustStock(itemId, -1000, "adjustment");
+    await repo.adjustStock(item2, -1000, "adjustment");
+    let calls = 0;
+    const connector = fakeConnector({
+      pushStock: () => { calls++; return Promise.reject(new Error("offline")); },
+    });
+    await runSync({ repo, connector, now, isApproved: () => true }, { stockOnly: true, pullStock: false });
+    expect(calls).toBe(1);
+  });
+
+  it("unlinks a deleted sibling variant even when another sibling on the same product exists and clears billing edits", async () => {
+    const { repo, itemId } = await fixture();
+    const siblingId = await repo.upsertItem({
+      name: "Parle-G – Large", barcode: "", categoryId: null, unitKind: "count", pricePaise: 2000, mrpPaise: 2000,
+      taxRateBp: 0, openingStockMilli: 5000, isActive: true, variantGroup: "grp_1", variantOptions: { Size: "L" },
+    });
+    await repo.recordPublish([{ itemId: siblingId, state: "live", remoteProductId: "p-1", remoteVariantId: "v-2", contentHash: null }], new Map());
+    await repo.setAppSetting("catalog.billing_edits", JSON.stringify({ [String(siblingId)]: "local" }));
+    const connector = fakeConnector({
+      listRemoteItems: async () => [{
+        externalId: `itm_${itemId}`, productId: "p-1", variantId: "v-1", pricePaise: 1000, stockUnits: 10, isActive: true,
+      }],
+    });
+    const out = await runSync({ repo, connector, now, isApproved: () => true }, { details: false, list: false });
+    expect(out.unlinkedItems).toBe(1);
+    expect(await repo.getItem(siblingId)).toMatchObject({ publishState: "local_only", remoteProductId: null });
+    expect(await repo.getItem(itemId)).toMatchObject({ publishState: "live", remoteProductId: "p-1" });
+    expect(await repo.getAppSetting("catalog.billing_edits")).toBeNull();
+  });
+
+  it("preserves variantGroup and variantOptions when pulling rename and description from remote", async () => {
+    const { repo } = await fixture();
+    const varId = await repo.upsertItem({
+      name: "Tee – M", barcode: "", categoryId: null, unitKind: "count", pricePaise: 50000, mrpPaise: 50000,
+      taxRateBp: 0, openingStockMilli: 5000, isActive: true, variantGroup: "grp_tee", variantOptions: { Size: "M" },
+    });
+    await repo.recordPublish([{ itemId: varId, state: "live", remoteProductId: "p-tee", remoteVariantId: "v-m", contentHash: null }], new Map());
+    const run = (name: string, description: string) => runSync({
+      repo,
+      connector: fakeConnector({
+        listRemoteItems: async () => [{
+          externalId: `itm_${varId}`, productId: "p-tee", variantId: "v-m",
+          pricePaise: 50000, stockUnits: 5, isActive: true, name, description,
+        }],
+      }),
+      now,
+      isApproved: () => true,
+    }, { list: false });
+    await run("Tee – M", "<p>Old</p>");
+    await run("Cotton Tee – M", "<p>New</p>");
+    const after = await repo.getItem(varId);
+    expect(after).toMatchObject({
+      name: "Cotton Tee – M",
+      description: "<p>New</p>",
+      variantGroup: "grp_tee",
+      variantOptions: { Size: "M" },
+    });
+  });
+
+  it("sends clearDescription when description is emptied via Save in Billing & MyTownCart and keeps send mark on concurrent brand edit", async () => {
+    const { repo, itemId } = await fixture();
+    const cur = (await repo.getItem(itemId))!;
+    await repo.upsertItem({ ...cur, openingStockMilli: 0, description: "", brand: "BrandA" });
+    await repo.setAppSetting("catalog.billing_edits", JSON.stringify({ [String(itemId)]: "send" }));
+    const sent: PublishItem[] = [];
+    const connector = fakeConnector({
+      upsertItems: async (items) => {
+        sent.push(...items);
+        // Simulate concurrent brand edit while upsert is in flight.
+        const latest = (await repo.getItem(itemId))!;
+        await repo.upsertItem({ ...latest, openingStockMilli: 0, brand: "BrandB" });
+        return items.map((i) => ({ externalId: i.externalId, productId: "p-1", variantId: "v-1", status: "updated", visible: true, error: null }));
+      },
+      listRemoteItems: async () => [{ externalId: `itm_${itemId}`, productId: "p-1", variantId: "v-1", pricePaise: 1000, stockUnits: 10, isActive: true }],
+    });
+    await runSync({ repo, connector, now, isApproved: () => true }, { serverCatalog: true, pullStock: false, list: false });
+    expect(sent[0]?.clearDescription).toBe(true);
+    // Because brand changed concurrently, the "send" mark must NOT be cleared.
+    expect(JSON.parse((await repo.getAppSetting("catalog.billing_edits")) ?? "{}")).toEqual({ [String(itemId)]: "send" });
   });
 
   it("sends a local item only after an explicit request and keeps its existing invoice", async () => {

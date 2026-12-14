@@ -276,6 +276,10 @@ export function isItemModified(item: Item, marketplaceCategoryId: string | null)
     barcode: item.barcode,
     marketplaceCategoryId,
     isActive: item.isActive,
+    description: toWireHtml(item.description ?? ""),
+    brand: item.brand,
+    customAttributes: item.customAttributes,
+    catalogEntryId: item.catalogEntryId,
   });
   return hash !== item.contentHash;
 }

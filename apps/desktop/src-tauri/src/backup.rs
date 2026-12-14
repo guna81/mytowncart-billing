@@ -317,10 +317,76 @@ pub fn restore_plaintext(
     Ok(keep)
 }
 
+/// Factory reset: delete the database (with its WAL/SHM side files), item
+/// photos, the local safety copies (`backups-local`) and temp/staging folders.
+/// Only these known entries are removed, so a backup folder the owner placed
+/// inside the data folder survives. The caller must have closed every
+/// connection to `db_path` first; the next start creates a fresh database.
+pub fn reset_data_dir(data_dir: &Path, db_path: &Path, photos_dir: &Path) -> Result<(), String> {
+    let mut files: Vec<PathBuf> = vec![db_path.to_path_buf()];
+    for suffix in ["-wal", "-shm", "-journal"] {
+        files.push(PathBuf::from(format!("{}{suffix}", db_path.display())));
+    }
+    files.push(db_path.with_extension("restore.tmp"));
+    for file in files {
+        match fs::remove_file(&file) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("cannot delete {}: {e}", file.display())),
+        }
+    }
+    let dirs = [
+        photos_dir.to_path_buf(),
+        data_dir.join(crate::db::BACKUP_DIR_NAME),
+        data_dir.join("tmp"),
+        data_dir.join("photos.restore.tmp"),
+    ];
+    for dir in dirs {
+        match fs::remove_dir_all(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("cannot delete {}: {e}", dir.display())),
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn reset_removes_app_data_but_keeps_unrelated_folders() {
+        let dir = TempDir::new().unwrap();
+        let data = dir.path();
+        let db = data.join(crate::db::DB_FILE_NAME);
+        make_db(&db);
+        fs::write(format!("{}-wal", db.display()), b"wal").unwrap();
+        fs::write(format!("{}-shm", db.display()), b"shm").unwrap();
+        let photos = data.join("photos");
+        fs::create_dir_all(&photos).unwrap();
+        fs::write(photos.join("1.jpg"), b"x").unwrap();
+        let keep = data.join(crate::db::BACKUP_DIR_NAME);
+        fs::create_dir_all(&keep).unwrap();
+        fs::write(keep.join("pre-restore-1.db"), b"old").unwrap();
+        fs::create_dir_all(data.join("tmp")).unwrap();
+        let user_backups = data.join("MyTownCart Backups");
+        fs::create_dir_all(&user_backups).unwrap();
+        fs::write(user_backups.join("a.mtcb"), b"enc").unwrap();
+
+        reset_data_dir(data, &db, &photos).unwrap();
+
+        assert!(!db.exists());
+        assert!(!PathBuf::from(format!("{}-wal", db.display())).exists());
+        assert!(!PathBuf::from(format!("{}-shm", db.display())).exists());
+        assert!(!photos.exists());
+        assert!(!keep.exists());
+        assert!(!data.join("tmp").exists());
+        assert!(user_backups.join("a.mtcb").exists());
+        // Running it again on an already-empty folder is fine.
+        reset_data_dir(data, &db, &photos).unwrap();
+    }
 
     fn make_db(path: &Path) {
         let conn = Connection::open(path).unwrap();

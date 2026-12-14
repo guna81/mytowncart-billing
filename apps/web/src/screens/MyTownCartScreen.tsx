@@ -23,7 +23,7 @@ import { assignMarketplaceCategory } from "../lib/categoryAssign";
 import { triggerImmediateSync } from "../lib/autoSync";
 import { bindCatalogShop, clearConnection, loadConnection, saveConnection } from "../lib/connection";
 import { startDesktopOAuthSignIn } from "../lib/desktopOAuth";
-import { getConnector } from "../lib/marketplace";
+import { createAbortableConnector, getConnector } from "../lib/marketplace";
 import { isInTauri, openReleasePage } from "../lib/tauri";
 import { getRepository } from "../lib/repository";
 import { useAppStore } from "../store/appStore";
@@ -67,6 +67,7 @@ function ConnectPanel({
   const [starting, setStarting] = useState(false);
   const cancelled = useRef(false);
   const ssoAbort = useRef<AbortController | null>(null);
+  const deviceAbort = useRef<AbortController | null>(null);
   const desktopSso = isInTauri();
 
   // StrictMode mounts, unmounts, then remounts, so reset on mount or the flag stays true.
@@ -75,6 +76,7 @@ function ConnectPanel({
     return () => {
       cancelled.current = true;
       ssoAbort.current?.abort();
+      deviceAbort.current?.abort();
     };
   }, []);
 
@@ -123,22 +125,26 @@ function ConnectPanel({
     setError(null);
     setStarting(true);
     onWaiting();
+    const controller = new AbortController();
+    deviceAbort.current = controller;
+    const isActive = () => !cancelled.current && deviceAbort.current === controller && !controller.signal.aborted;
     try {
-      const connector = getConnector();
+      const connector = createAbortableConnector(controller.signal);
       const next = await connector.connect(CLIENT_NAME, [...CONNECT_SCOPES]);
+      if (!isActive()) return;
       setSession({ userCode: next.userCode, verificationUrl: next.verificationUrl });
       await next.waitForApproval();
       const minted = connector.takeMintedToken();
       if (!minted) throw new Error("The marketplace did not issue a token.");
-      if (cancelled.current) return;
+      if (!isActive()) return;
       const me = await connector.me(minted.token);
-      if (cancelled.current) return;
+      if (!isActive()) return;
       await bindCatalogShop(me.sellerId);
-      if (cancelled.current) return;
+      if (!isActive()) return;
       await saveConnection({ ...minted, sellerId: me.sellerId, sellerName: me.sellerName, sellerIsApproved: me.sellerIsApproved });
-      if (!cancelled.current) onConnected(minted);
+      if (isActive()) onConnected(minted);
     } catch (err) {
-      if (cancelled.current) return;
+      if (!isActive()) return;
       setSession(null);
       setStarting(false);
       onFailed();
@@ -146,6 +152,8 @@ function ConnectPanel({
       if (code === "access_denied") setError(t("mtc.denied"));
       else if (code === "expired_token") setError(t("mtc.expired"));
       else setError(t("mtc.connect_failed", { message: errorText(err) }));
+    } finally {
+      if (deviceAbort.current === controller) deviceAbort.current = null;
     }
   };
 
@@ -597,6 +605,13 @@ export function MyTownCartScreen() {
   };
 
   const disconnect = async () => {
+    const conn = await loadConnection().catch(() => null);
+    if (conn?.clientId) {
+      const tokenToRevoke = conn.refreshToken || conn.token;
+      if (tokenToRevoke) {
+        await getConnector().revokeOAuthToken({ clientId: conn.clientId, token: tokenToRevoke }).catch(() => {});
+      }
+    }
     await clearConnection();
     setConnectError(null);
     bumpDataVersion();

@@ -25,7 +25,7 @@ export async function saveRemoteSeen(
 
 /** A successful manual publish makes the previous catalogue snapshot obsolete. */
 export async function invalidateRemoteSeen(repo: BillingRepository = getRepository()): Promise<void> {
-  await repo.setAppSetting(KEY, "");
+  await repo.setAppSetting(KEY, null);
 }
 
 /** Null means no usable snapshot; an empty map is a successfully read empty catalogue. */

@@ -7,6 +7,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { currentToken } from "./connection";
+import { isDemo } from "./hosted/session";
 import { getConnector } from "./marketplace";
 import { getRepository, isInTauri, isLanServer } from "./repository";
 import { platformOnlyIsStale } from "./platformOnly";
@@ -168,6 +169,7 @@ export async function setAutoSyncSetting(enabled: boolean): Promise<void> {
 export async function runAutoSync(
   options: { force?: boolean; manual?: boolean; stockOnly?: boolean; pullStock?: boolean } = {},
 ): Promise<SyncOutcome | null> {
+  if (isDemo()) return null;
   if (inFlightSync || reconciling) return null;
   if (!syncAvailable()) return null;
   if (!currentToken()) return null;
@@ -279,6 +281,7 @@ export async function runAutoSync(
  * Useful after ringing up a bill, editing an item, or auditing stock.
  */
 export function triggerImmediateSync(catalog = false): void {
+  if (isDemo()) return;
   if (!useAppStore.getState().autoSyncEnabled) return;
   catalogRequested ||= catalog;
   if (debounceTimer) clearTimeout(debounceTimer);
@@ -303,7 +306,7 @@ export function useAutoSync(): void {
 
   // Do not start the timer until all persisted scopes and the interval are loaded.
   useEffect(() => {
-    if (!booted) {
+    if (!booted || isDemo()) {
       setSettingsLoaded(false);
       return;
     }
@@ -333,7 +336,7 @@ export function useAutoSync(): void {
 
   // Periodic interval loop
   useEffect(() => {
-    if (!booted || !settingsLoaded || !autoSyncEnabled || !syncAvailable()) return;
+    if (!booted || !settingsLoaded || !autoSyncEnabled || !syncAvailable() || isDemo()) return;
 
     // Run initial sync after a short delay on startup
     let initialTimer: ReturnType<typeof setTimeout> | null = null;

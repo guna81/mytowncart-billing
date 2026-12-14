@@ -18,7 +18,13 @@ export async function lanMarketplaceFetch(input: string, init?: RequestInit): Pr
   const url = new URL(input);
   const prefix = "/api/v1/integrations";
   const categories = url.pathname === "/api/v1/products/categories/";
-  if (!categories && !url.pathname.startsWith(`${prefix}/`)) throw new Error("Invalid marketplace request");
+  if (!categories && !url.pathname.startsWith(`${prefix}/`)) {
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (method === "GET" && (url.protocol === "https:" || url.protocol === "http:")) {
+      return fetch(input, init);
+    }
+    throw new Error("Invalid marketplace request");
+  }
   const forwarded = new Headers(init?.headers);
   forwarded.delete("Authorization");
   return fetch(`/api/marketplace/proxy${categories ? "/public-categories/" : url.pathname.slice(prefix.length)}${url.search}`, {

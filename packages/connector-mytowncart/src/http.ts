@@ -44,7 +44,9 @@ export interface HttpOptions {
   token?: () => string | null;
   /**
    * Called on HTTP 401 for authenticated requests. Return `true` after refreshing
-   * the token to retry the request once with the updated token.
+   * the token to retry the request once with the updated token, `false` when the
+   * session is permanently rejected, or throw on a transient refresh failure so
+   * the caller sees the transient error instead of the original 401.
    */
   onUnauthorized?: (failedToken: string | null) => Promise<boolean>;
 }

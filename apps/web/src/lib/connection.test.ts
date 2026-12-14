@@ -138,4 +138,31 @@ describe("connection caching", () => {
     expect(mockInvoke).not.toHaveBeenCalledWith("keychain_set", expect.anything());
   });
 
+  it("never reads, saves, or clears real credentials while in hosted demo mode", async () => {
+    const storage = new Map<string, string>([["mtc.hosted.demo", "1"]]);
+    const originalSessionStorage = globalThis.sessionStorage;
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      value: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => void storage.set(k, v),
+        removeItem: (k: string) => void storage.delete(k),
+      },
+    });
+    try {
+      mockInvoke.mockClear();
+      expect(await loadConnection()).toBeNull();
+      expect(currentToken()).toBeNull();
+      await saveConnection({ token: "demo-should-ignore", sellerName: "Shop", sellerIsApproved: true, scopes: [] });
+      expect(currentToken()).toBeNull();
+      await clearConnection();
+      expect(mockInvoke).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(globalThis, "sessionStorage", {
+        configurable: true,
+        value: originalSessionStorage,
+      });
+    }
+  });
+
 });

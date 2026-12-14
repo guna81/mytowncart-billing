@@ -4,7 +4,15 @@ Reviewed against the working source on November 6, 2026.
 
 ## Release status
 
-The latest published installer is [v0.1.7](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.7).
+The latest published installer is [v0.1.8](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.8).
+
+### New in v0.1.8
+
+- **Two save buttons:** the item form has "Save in Billing" and "Save in Billing & MyTownCart", for new and existing items. Items already on MyTownCart can now be edited in Billing; the second button sends the changes, including photos, to the listing.
+- **Choose a MyTownCart category while publishing:** publishing an item whose category isn't mapped opens a category popup on the Items screen.
+- **Deleted listings go back to Billing-only:** when a listing is deleted on MyTownCart, the next sync unlinks the item and shows it as Local, so it can be published again with its photos.
+- **Reset all data (desktop, owner only):** a Settings option that wipes this computer's shop data and restarts, after offering a verified full backup.
+- **Sign-in and sync fixes:** Billing refuses to connect a different shop than the one it is set up for, editing a user signs out that user's sessions, network errors no longer look like "no backup" on the web app, and stock sync pauses on network or server errors and retries later instead of pushing the rest.
 
 ### New in v0.1.7
 

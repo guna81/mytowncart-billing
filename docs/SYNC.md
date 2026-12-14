@@ -114,13 +114,36 @@ and exclude their own movements from the feed.
 - *Pull:* MyTownCart listings (including products made in the seller app) are
   imported automatically on start, on reconnect, when the window regains focus
   and at least every 5 minutes. Imports keep the listing's barcode and MRP.
-  MyTownCart provides the name, price and description for linked items, which
-  are read-only in Billing.
+  MyTownCart provides the name, price and description for linked items, unless
+  the item was edited in Billing (see *Editing a linked item* below).
 - *Publish:* every item made in Billing, signed in or not, starts as
-  **Local only**. Only the owner's **Items → Publish** queues it; the next sync
-  (or reconnect, if offline) creates it on MyTownCart as a **hidden** listing.
-  Customers see it only after the seller turns it on in MyTownCart. An item
-  needs a mapped marketplace category before it can be created.
+  **Local only**. Only the owner's **Items → Publish**, or **Save in Billing &
+  MyTownCart** in the item form, queues it; the next sync (or reconnect, if
+  offline) creates it on MyTownCart as a **hidden** listing, then uploads the
+  item's photos in the same sync; the first photo makes it live. An item with
+  no photo stays hidden, because MyTownCart shows nothing without a photo. An item needs
+  a mapped marketplace category before it can be created.
+
+**Editing a linked item.** The item form has two save buttons for the owner
+when signed in:
+
+- **Save in Billing** changes the item here only. If the name, price or
+  description changed, Billing keeps its own values for that item from then on:
+  the pull no longer copies MyTownCart's name, price or description over them.
+  The Items list marks it **Billing-only changes**.
+- **Save in Billing & MyTownCart** saves here and sends the name, price, MRP,
+  barcode and description to the existing listing at the next sync (right away
+  when online). Stock is never sent this way. Until the send succeeds the pull
+  leaves those fields alone, so an edit made offline is kept; the Items list
+  shows **Sending changes…** or MyTownCart's error. After a successful send the
+  item goes back to following MyTownCart.
+  Photos that MyTownCart doesn't have yet are uploaded too. As on MyTownCart,
+  the first photo of a listing that was hidden for having none makes it
+  visible; a listing that already had photos keeps its Show/Hide setting.
+
+Both are remembered in the app setting `catalog.billing_edits`. The MyTownCart
+category, removing photos there, and grouped variants are still edited in
+MyTownCart.
 
 If MyTownCart rejects the saved session and it cannot be renewed, the sidebar
 shows **MyTownCart: sign in again**. Billing keeps working from the cached

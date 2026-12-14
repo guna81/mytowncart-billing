@@ -7,6 +7,7 @@ import { APP_VERSION, formatQty, parseQty } from "@mytowncart-billing/core";
 import type { ShopProfile } from "@mytowncart-billing/storage";
 import { BackupPanel } from "../components/BackupPanel";
 import { DemoDataPanel } from "../components/DemoDataPanel";
+import { ResetDataPanel } from "../components/ResetDataPanel";
 import { DiagnosticsPanel } from "../components/DiagnosticsPanel";
 import { LanServerPanel } from "../components/LanServerPanel";
 import { UpdateAvailableButton } from "../components/UpdateAvailableButton";
@@ -258,6 +259,7 @@ export function SettingsScreen() {
             <LanServerPanel />
             <DiagnosticsPanel />
             <DemoDataPanel />
+            <ResetDataPanel />
           </>
         )}
 

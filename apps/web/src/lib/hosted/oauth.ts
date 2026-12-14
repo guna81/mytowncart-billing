@@ -14,7 +14,7 @@
  *   5. On 401, rotate the refresh token under a short Web Lock so concurrent
  *      tabs never race on the same rotating refresh token.
  */
-import { scopeNames, type Scope } from "@mytowncart-billing/connector-mytowncart";
+import { MarketplaceError, scopeNames, type Scope } from "@mytowncart-billing/connector-mytowncart";
 
 import { bindCatalogShop, loadConnection, saveConnection } from "../connection";
 import { getConnector, MARKETPLACE_API_URL } from "../marketplace";
@@ -26,6 +26,7 @@ import { broadcastTabEvent } from "./tabSync";
 
 const OAUTH_SCOPES: readonly Scope[] = ["catalog", "stock", "orders", "backups"];
 const PENDING_IDB_KEY = "oauth.pending";
+const PENDING_LOCK_NAME = "mytowncart-billing-oauth-pending";
 const CLIENT_CACHE_KEY = "oauth.client";
 const REFRESH_LOCK_NAME = "mytowncart-billing-token-refresh";
 const PENDING_MAX_AGE_MS = 15 * 60_000;
@@ -94,17 +95,27 @@ async function getOrRegisterClientId(redirectUri: string): Promise<string> {
   return clientId;
 }
 
-async function savePendingOAuth(pending: PendingOAuth): Promise<void> {
-  const now = Date.now();
-  const existing = (await idbGet<PendingOAuthMap>(PENDING_IDB_KEY)) ?? {};
-  const next: PendingOAuthMap = {};
-  for (const [key, entry] of Object.entries(existing)) {
-    if (entry && typeof entry.createdAt === "number" && now - entry.createdAt <= PENDING_MAX_AGE_MS) {
-      next[key] = entry;
-    }
+async function withPendingLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+  if (locks?.request) {
+    return locks.request(PENDING_LOCK_NAME, () => fn()) as unknown as Promise<T>;
   }
-  next[pending.state] = pending;
-  await idbSet(PENDING_IDB_KEY, next);
+  return fn();
+}
+
+async function savePendingOAuth(pending: PendingOAuth): Promise<void> {
+  await withPendingLock(async () => {
+    const now = Date.now();
+    const existing = (await idbGet<PendingOAuthMap>(PENDING_IDB_KEY)) ?? {};
+    const next: PendingOAuthMap = {};
+    for (const [key, entry] of Object.entries(existing)) {
+      if (entry && typeof entry.createdAt === "number" && now - entry.createdAt <= PENDING_MAX_AGE_MS) {
+        next[key] = entry;
+      }
+    }
+    next[pending.state] = pending;
+    await idbSet(PENDING_IDB_KEY, next);
+  });
 }
 
 /**
@@ -159,32 +170,34 @@ function stripOAuthParamsFromUrl(): void {
 
 async function takePendingOAuth(state: string | null): Promise<PendingOAuth | null> {
   if (!state) return null;
-  try {
-    const existing = (await idbGet<PendingOAuthMap>(PENDING_IDB_KEY)) ?? {};
-    const entry = existing[state];
-    const now = Date.now();
-    const next: PendingOAuthMap = {};
-    for (const [key, item] of Object.entries(existing)) {
-      if (key !== state && item && typeof item.createdAt === "number" && now - item.createdAt <= PENDING_MAX_AGE_MS) {
-        next[key] = item;
+  return withPendingLock(async () => {
+    try {
+      const existing = (await idbGet<PendingOAuthMap>(PENDING_IDB_KEY)) ?? {};
+      const entry = existing[state];
+      const now = Date.now();
+      const next: PendingOAuthMap = {};
+      for (const [key, item] of Object.entries(existing)) {
+        if (key !== state && item && typeof item.createdAt === "number" && now - item.createdAt <= PENDING_MAX_AGE_MS) {
+          next[key] = item;
+        }
       }
-    }
-    await idbSet(PENDING_IDB_KEY, next);
-    if (
-      !entry ||
-      typeof entry.state !== "string" ||
-      typeof entry.codeVerifier !== "string" ||
-      typeof entry.clientId !== "string" ||
-      typeof entry.redirectUri !== "string" ||
-      typeof entry.createdAt !== "number"
-    ) {
+      await idbSet(PENDING_IDB_KEY, next);
+      if (
+        !entry ||
+        typeof entry.state !== "string" ||
+        typeof entry.codeVerifier !== "string" ||
+        typeof entry.clientId !== "string" ||
+        typeof entry.redirectUri !== "string" ||
+        typeof entry.createdAt !== "number"
+      ) {
+        return null;
+      }
+      if (now - entry.createdAt > PENDING_MAX_AGE_MS) return null;
+      return entry;
+    } catch {
       return null;
     }
-    if (now - entry.createdAt > PENDING_MAX_AGE_MS) return null;
-    return entry;
-  } catch {
-    return null;
-  }
+  });
 }
 
 /**
@@ -215,6 +228,13 @@ async function runFinishHostedOAuthCallback(
   stripOAuthParamsFromUrl();
   const pending = await takePendingOAuth(state);
 
+  if (!pending || state !== pending.state) {
+    return {
+      ok: false,
+      code: "invalid_state",
+      message: "Sign-in session expired or did not match. Please try again.",
+    };
+  }
   if (errorParam) {
     return {
       ok: false,
@@ -222,7 +242,7 @@ async function runFinishHostedOAuthCallback(
       message: errorDesc || (errorParam === "access_denied" ? "Connection was denied." : errorParam),
     };
   }
-  if (!code || !pending || state !== pending.state) {
+  if (!code) {
     return {
       ok: false,
       code: "invalid_state",
@@ -239,6 +259,10 @@ async function runFinishHostedOAuthCallback(
   });
 
   if (!scopeNames(["backups"]).every((s) => tokenRes.scopes.includes(s))) {
+    const tokenToRevoke = tokenRes.refreshToken || tokenRes.accessToken;
+    if (tokenToRevoke) {
+      await connector.revokeOAuthToken({ clientId: pending.clientId, token: tokenToRevoke }).catch(() => {});
+    }
     return { ok: false, code: "missing_scope", message: "missing_scope" };
   }
 
@@ -257,6 +281,10 @@ async function runFinishHostedOAuthCallback(
   const owner = await dataOwner();
   const catalogOwner = await persisted?.repo.getAppSetting("catalog.seller");
   if ((owner && owner !== me.sellerId) || (catalogOwner && catalogOwner !== me.sellerId)) {
+    const tokenToRevoke = tokenRes.refreshToken || tokenRes.accessToken;
+    if (tokenToRevoke) {
+      await connector.revokeOAuthToken({ clientId: pending.clientId, token: tokenToRevoke }).catch(() => {});
+    }
     return { ok: false, otherShop: true };
   }
   await bindCatalogShop(me.sellerId);
@@ -312,8 +340,22 @@ export async function refreshHostedToken(failedToken: string | null): Promise<bo
       }, stored.token);
       if (saved) broadcastTabEvent({ type: "token_refreshed" });
       return saved;
-    } catch {
-      return false;
+    } catch (err) {
+      if (isPermanentOAuthRejection(err)) return false;
+      throw err;
     }
   });
+}
+
+function isPermanentOAuthRejection(err: unknown): boolean {
+  if (!(err instanceof MarketplaceError)) return false;
+  if (
+    err.code === "invalid_grant" ||
+    err.code === "unauthorized" ||
+    err.code === "expired_token" ||
+    err.code === "invalid_client"
+  ) {
+    return true;
+  }
+  return err.status === 400 || err.status === 401;
 }

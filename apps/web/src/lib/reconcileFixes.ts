@@ -161,17 +161,22 @@ export async function bootstrapStock(
         const remoteIds = new Set((await connector.listRemoteItems()).map((r) => r.externalId));
         const stale = items.filter((item) => !remoteIds.has(externalIdOf(item.id, item.marketplaceExternalId)));
         if (stale.length > 0) {
-          await repo.recordPublish(
-            stale.map((item) => ({
+          for (const item of stale) {
+            // Same unlink as a deleted listing found by sync: clears photo upload marks
+            // and retires orphaned outbox/reconciliation/fence rows in one transaction.
+            await repo.applyReconcileFixes([{
               itemId: item.id,
-              state: "local_only",
-              remoteProductId: null,
-              remoteVariantId: null,
-              contentHash: null,
-            })),
-            new Map(),
-          );
+              externalId: externalIdOf(item.id, item.marketplaceExternalId),
+              kind: "missing_remote",
+              pullToLocal: false,
+            }]);
+          }
+          const removedBefore = items
+            .slice(0, index)
+            .filter((item) => !remoteIds.has(externalIdOf(item.id, item.marketplaceExternalId)))
+            .length;
           items = items.filter((item) => remoteIds.has(externalIdOf(item.id, item.marketplaceExternalId)));
+          index = Math.max(0, index - removedBefore);
           if (items.length === 0) {
             await repo.setAppSetting("sync.stock_bootstrap_required", "false");
             return;

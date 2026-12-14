@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Hosted-mode session state shared by the gate and the settings panel. */
-import { clearConnection, HOSTED_OWNER_KEY } from "../connection";
+import { clearConnection, HOSTED_OWNER_KEY, loadConnection } from "../connection";
+import { getConnector } from "../marketplace";
 import { idbGet } from "./idb";
 import type { PersistedRepository } from "./persistedRepository";
 import { broadcastTabEvent } from "./tabSync";
@@ -39,6 +40,13 @@ export function setDemo(on: boolean): void {
 }
 
 export async function signOutKeepingData(): Promise<void> {
+  const conn = await loadConnection().catch(() => null);
+  if (conn?.clientId) {
+    const tokenToRevoke = conn.refreshToken || conn.token;
+    if (tokenToRevoke) {
+      await getConnector().revokeOAuthToken({ clientId: conn.clientId, token: tokenToRevoke }).catch(() => {});
+    }
+  }
   await clearConnection();
   broadcastTabEvent({ type: "signed_out" });
   window.location.reload();

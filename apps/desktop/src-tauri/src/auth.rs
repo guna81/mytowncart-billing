@@ -44,7 +44,8 @@ pub fn required_role(cmd: &str) -> Option<Role> {
         "void_bill" | "adjust_stock" | "create_credit_note" | "apply_stock_audit" | "upsert_user"
         | "create_purchase" | "upsert_item" | "import_items" | "delete_customer" | "upsert_supplier"
         | "delete_supplier" | "save_shop_profile" | "list_audit_logs" | "get_bills_report_data"
-        | "marketplace_connect" | "marketplace_disconnect" | "set_item_active" | "queue_local_item" => {
+        | "marketplace_connect" | "marketplace_disconnect" | "set_item_active" | "queue_local_item"
+        | "reset_all_data" => {
             Some(Role::Owner)
         }
         // Everything else (selling, looking things up, receiving customer payments).
@@ -201,6 +202,13 @@ impl Auth {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(token);
     }
 
+    pub fn revoke_user_sessions(&self, user_id: i64) {
+        self.sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|_, sess| sess.user_id != user_id);
+    }
+
     pub fn clear_sessions(&self) {
         self.sessions.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
@@ -246,7 +254,10 @@ impl Auth {
 /// keys (backup status, sync status, caches) are written by routine work that
 /// cashiers also do, so they stay open to every signed-in user.
 pub fn is_owner_setting(key: &str) -> bool {
-    key.starts_with("lan.") || key == "shop.logo" || key == "pilot.diagnostics"
+    key.starts_with("lan.")
+        || key == "shop.logo"
+        || key == "pilot.diagnostics"
+        || key == "catalog.seller"
 }
 
 /// Record a sensitive action (who did what) in the audit log. Best effort: a
@@ -328,8 +339,35 @@ mod tests {
     #[test]
     fn policy_marks_owner_only_commands() {
         assert_eq!(required_role("void_bill"), Some(Role::Owner));
+        assert_eq!(required_role("reset_all_data"), Some(Role::Owner));
         assert_eq!(required_role("create_bill"), Some(Role::Cashier));
         assert_eq!(required_role("verify_pin"), None);
         assert!(Role::Owner > Role::Cashier);
+        assert!(is_owner_setting("catalog.seller"));
+        assert!(!is_owner_setting("catalog.connected"));
+    }
+
+    #[test]
+    fn revoke_user_sessions_only_removes_target_user() {
+        let auth = Auth::default();
+        let t1 = auth.create_session(1, Role::Owner).unwrap();
+        let t2 = auth.create_session(1, Role::Owner).unwrap();
+        let t3 = auth.create_session(2, Role::Cashier).unwrap();
+
+        auth.revoke_user_sessions(1);
+        assert!(auth.session(&t1).is_none());
+        assert!(auth.session(&t2).is_none());
+        assert_eq!(auth.session(&t3).map(|s| s.user_id), Some(2));
+    }
+
+    #[test]
+    fn end_session_only_removes_single_token() {
+        let auth = Auth::default();
+        let desktop = auth.create_session(1, Role::Owner).unwrap();
+        let lan_cashier = auth.create_session(2, Role::Cashier).unwrap();
+
+        auth.end_session(&desktop);
+        assert!(auth.session(&desktop).is_none());
+        assert_eq!(auth.session(&lan_cashier).map(|s| s.user_id), Some(2));
     }
 }

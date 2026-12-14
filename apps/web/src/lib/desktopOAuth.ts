@@ -188,7 +188,21 @@ async function runRefreshDesktopToken(failedToken: string | null): Promise<boole
       scopes: next.scopes.length > 0 ? next.scopes : stored.scopes,
     }, stored.token);
     return saved === true;
-  } catch {
-    return false;
+  } catch (err) {
+    if (isPermanentOAuthRejection(err)) return false;
+    throw err;
   }
+}
+
+function isPermanentOAuthRejection(err: unknown): boolean {
+  if (!(err instanceof MarketplaceError)) return false;
+  if (
+    err.code === "invalid_grant" ||
+    err.code === "unauthorized" ||
+    err.code === "expired_token" ||
+    err.code === "invalid_client"
+  ) {
+    return true;
+  }
+  return err.status === 400 || err.status === 401;
 }

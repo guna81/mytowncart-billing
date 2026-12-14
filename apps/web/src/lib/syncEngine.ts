@@ -45,10 +45,11 @@ import { isInTauri, isLanServer } from "./repository";
 import { pullMissingRemoteItems, pullPlatformProducts } from "./pullService";
 import { loadPlatformOnly, removeFromPlatformOnly, savePlatformOnly } from "./platformOnly";
 import { groupOf } from "./variantSync";
-import { syncPhotos } from "./photoSync";
+import { syncPhotos, uploadUnsentPhotos } from "./photoSync";
 import { loadRemoteSeen, saveRemoteSeen } from "./remoteSeen";
 import { descriptionFingerprint, toWireHtml } from "./richText";
 import { bootstrapStock, recoverStockReconciliations } from "./reconcileFixes";
+import { clearBillingEdits, loadBillingEdits } from "./billingEdits";
 
 /** Server cap from `me/`; never ask for more. */
 export const DEFAULT_BULK_MAX = 100;
@@ -71,6 +72,8 @@ export interface SyncOutcome {
   pulledDescriptions?: number;
   /** Main photos taken from MyTownCart (the later change wins). */
   pulledPhotos?: number;
+  /** Items whose listing was deleted on MyTownCart, now back to Billing-only. */
+  unlinkedItems?: number;
   /** Seconds until a throttled or paginated stock pull can be retried. */
   retryAfterSeconds?: number;
   /** Why individual hidden drafts are still waiting. */
@@ -143,25 +146,39 @@ export async function runSync(
     problems: [],
   };
 
+  // Links as they stand before this run sends anything: only these can be
+  // judged deleted on MyTownCart. An item linked during the run (a draft sent
+  // or an item published meanwhile) is never mistaken for a deleted listing.
+  const linkedAtStart = options.stockOnly ? [] :
+    (await repo.listItems({ activeOnly: false }))
+      .filter((item) => item.remoteProductId !== null)
+      .map((item) => ({ ...item })); // a copy: a repository may hand out live objects
   const bulkMax = Math.min(Math.max(1, options.bulkMax ?? DEFAULT_BULK_MAX), DEFAULT_BULK_MAX);
   const details = options.details !== false;
   const list = options.list !== false;
   // Each claim persists its immutable request before any network I/O.
+  // Pull stock (and activate any rotated epoch) before pushing so valid POS
+  // sales are never sent against a stale fence.
   if (details) {
     try { await recoverStockReconciliations(repo, connector); }
     catch (err) { outcome.problems.push(`stock reconciliation: ${message(err)}`); }
+    if (options.pullStock !== false) await pullStock(repo, connector, outcome, options.force);
     await pushStock(repo, connector, now, outcome, bulkMax);
   }
+  // Items whose Billing edits were sent this run: the listing read below may
+  // still show the old values, so the pull leaves them alone until next time.
+  const justSent = new Set<number>();
   if (!options.stockOnly && details) {
     try {
-      if (options.serverCatalog) await sendHiddenDrafts(repo, connector, outcome);
-      else await pushCatalog(repo, connector, outcome);
+      if (options.serverCatalog) {
+        await sendHiddenDrafts(repo, connector, outcome);
+        await sendBillingEdits(repo, connector, outcome, justSent);
+      } else await pushCatalog(repo, connector, outcome);
     } catch (err) {
       outcome.problems.push(`catalog: ${message(err)}`);
     }
   }
-  if (details && options.pullStock !== false) await pullStock(repo, connector, outcome, options.force);
-  if (!options.stockOnly) await recordSnapshot(repo, connector, now, outcome, details, list, options.serverCatalog);
+  if (!options.stockOnly) await recordSnapshot(repo, connector, now, outcome, details, list, options.serverCatalog, justSent, linkedAtStart);
   if (!options.stockOnly && options.platformOnly) {
     await recordPlatformOnly(connector, now, outcome);
     if (list) await autoPullPlatformItems(repo, connector, outcome);
@@ -203,9 +220,21 @@ async function pushStock(
       const delay = Math.min(30_000 * 2 ** attempts, 30 * 60_000);
       await repo.settleStockDelivery(claim.id, claim.claimToken, "retry", new Date(now.getTime() + delay).toISOString(), message(err));
       outcome.problems.push(`stock push: ${message(err)}`);
-      continue;
+      break;
     }
     const definitive = result && (result.status === "applied" || result.status === "duplicate") && result.clamped === false;
+    const fenceError = !definitive && result?.status === "error" && (
+      result.error === "stale_generation_or_identity" ||
+      (result.error !== null && /stale_generation|epoch|bootstrap_required/i.test(result.error))
+    ) ? result.error : null;
+    if (fenceError !== null) {
+      const attempts = Math.min(claim.attempts + 1, MAX_ATTEMPTS_WITH_BACKOFF);
+      const delay = Math.min(30_000 * 2 ** attempts, 30 * 60_000);
+      await repo.setAppSetting("sync.stock_bootstrap_required", "true");
+      await repo.settleStockDelivery(claim.id, claim.claimToken, "retry", new Date(now.getTime() + delay).toISOString(), fenceError);
+      outcome.problems.push(`${move.externalId}: ${fenceError}`);
+      break;
+    }
     const detail = definitive ? undefined : result?.error ?? "Stock result is missing, rejected, clamped or unknown; review stock reconciliation";
     // A local settlement error is not a network retry: leave the exact claim
     // recoverable and do not acknowledge any other source for this item.
@@ -235,7 +264,10 @@ async function sendHiddenDrafts(repo: BillingRepository, connector: MarketplaceC
     const externalId = externalIdOf(item.id, item.marketplaceExternalId);
     const key = `catalog.draft.${externalId}`;
     const saved = await repo.getAppSetting(key);
-    if (!item.isActive && saved === null) continue;
+    if (!item.isActive) {
+      if (saved !== null) await repo.setAppSetting(key, null);
+      continue;
+    }
     if (item.variantGroup && saved === null) {
       report(item, "Create grouped variants in MyTownCart.");
       continue;
@@ -244,16 +276,7 @@ async function sendHiddenDrafts(repo: BillingRepository, connector: MarketplaceC
       const parsed = saved === null ? null : JSON.parse(saved) as FrozenDraft | number;
       const openingStockMilli = typeof parsed === "number" ? parsed : parsed?.openingStockMilli ?? item.stockMilli;
       if (parsed !== null && stockUnitsOf(openingStockMilli) === null) throw new Error("Invalid saved opening stock.");
-      const payload = typeof parsed === "object" ? parsed?.payload : undefined;
-      if (payload) {
-        if (payload.externalId !== externalId || payload.createHidden !== true ||
-            payload.isActive !== false || payload.stockUnits !== openingStockMilli / 1000) {
-          throw new Error("The saved draft no longer matches this item.");
-        }
-        ready.push({ item, key, openingStockMilli, payload });
-      } else if (item.isActive) {
-        unplanned.push({ item, key, openingStockMilli });
-      }
+      unplanned.push({ item, key, openingStockMilli });
     } catch (err) {
       report(item, message(err));
     }
@@ -288,7 +311,9 @@ async function sendHiddenDrafts(repo: BillingRepository, connector: MarketplaceC
           createHidden: true, isActive: false,
         };
         try {
-          await repo.setAppSetting(key, JSON.stringify({ openingStockMilli, payload } satisfies FrozenDraft));
+          // Freeze only openingStockMilli so sales made while offline replay cleanly
+          // via the outbox, while edits to mutable fields (name/price/etc.) stay fresh.
+          await repo.setAppSetting(key, JSON.stringify({ openingStockMilli } satisfies FrozenDraft));
           ready.push({ ...candidate, payload });
         } catch (err) {
           report(candidate.item, message(err));
@@ -353,6 +378,121 @@ async function sendHiddenDrafts(repo: BillingRepository, connector: MarketplaceC
       }
     }
   }
+}
+
+/**
+ * Items the seller saved with "Save in Billing & MyTownCart" (see billingEdits).
+ * Sends their name, price, MRP, barcode and description to the existing
+ * MyTownCart listing. Catalog writes are stock-neutral on the server, so stock
+ * is untouched. An item that fails stays marked and is sent again next sync.
+ */
+async function sendBillingEdits(
+  repo: BillingRepository,
+  connector: MarketplaceConnector,
+  outcome: SyncOutcome,
+  justSent: Set<number>,
+): Promise<void> {
+  const edits = await loadBillingEdits(repo);
+  const ids = new Set(Object.entries(edits).flatMap(([id, mode]) => (mode === "send" ? [Number(id)] : [])));
+  if (ids.size === 0) return;
+  const report = (item: Item, error: string) => {
+    (outcome.draftProblems ??= {})[item.id] = error;
+    outcome.problems.push(`update ${item.name}: ${error}`);
+    outcome.catalogFailed += 1;
+  };
+  const all = (await repo.listItems({ activeOnly: false })).map((item) => ({
+    ...item,
+    customAttributes: item.customAttributes ? { ...item.customAttributes } : {},
+  }));
+  const items = all.filter((item) => ids.has(item.id));
+  // Deleted items, and items neither linked nor waiting to be created, have
+  // nothing to update; forget them. A queued item keeps its mark until
+  // MyTownCart creates it, then its photos go up in the same way.
+  const gone = [...ids].filter((id) => !items.some((item) =>
+    item.id === id && (item.remoteProductId || item.publishState === "queued")));
+  if (gone.length > 0) await clearBillingEdits(repo, gone, "send");
+  const linked = items.filter((item) => item.remoteProductId);
+  if (linked.length === 0) return;
+
+  const [categories, marketplace] = await Promise.all([repo.listCategories(), connector.listCategories()]);
+  const plan = planPublish(toPlanInputs(linked, categories), marketplace);
+  const byId = new Map(linked.map((item) => [item.id, item]));
+  for (const blocked of plan.blocked) {
+    const item = byId.get(blocked.id);
+    if (item) report(item, blocked.reason.message);
+  }
+  if (plan.ready.length === 0) return;
+  const sent = plan.ready.map((entry) => ({ entry, item: byId.get(entry.input.id)! }));
+  const results = await connector.upsertItems(sent.map(({ entry, item }) => ({
+    externalId: entry.externalId,
+    name: entry.input.name.trim(),
+    pricePaise: entry.input.pricePaise,
+    mrpPaise: entry.input.mrpPaise,
+    stockUnits: stockUnitsOf(entry.input.stockMilli) ?? 0,
+    barcode: entry.input.barcode === "" ? null : entry.input.barcode,
+    categoryId: entry.input.marketplaceCategoryId as string,
+    existingLink: { productId: item.remoteProductId!, variantId: item.remoteVariantId },
+    contentHash: entry.hash,
+    description: entry.input.description,
+    clearDescription: entry.input.description === "",
+    brand: entry.input.brand,
+    customAttributes: entry.input.customAttributes,
+    catalogEntryId: entry.input.catalogEntryId,
+  })));
+  const byExternal = new Map(results.map((r) => [r.externalId, r]));
+  const done: { item: Item; result: (typeof results)[number]; hash: string; externalId: string }[] = [];
+  for (const { entry, item } of sent) {
+    const result = byExternal.get(entry.externalId);
+    if (!result || result.status === "error" || result.productId !== item.remoteProductId) {
+      report(item, result?.error ?? "MyTownCart listing changed");
+      continue;
+    }
+    done.push({ item, result, hash: entry.hash, externalId: entry.externalId });
+  }
+  if (done.length === 0) return;
+  // Photos MyTownCart doesn't have yet go too. A failed upload keeps the item
+  // marked, so it is sent again next sync.
+  const visibleAfterPhotos = new Set<number>();
+  const photoFailed = new Set<number>();
+  for (const { item, externalId } of done) {
+    try {
+      const photos = await uploadUnsentPhotos(repo, connector, item, externalId);
+      if (photos.visible) visibleAfterPhotos.add(item.id);
+    } catch (err) {
+      photoFailed.add(item.id);
+      (outcome.draftProblems ??= {})[item.id] = `Photo not sent: ${message(err)}`;
+      outcome.problems.push(`photo ${item.name}: ${message(err)}`);
+    }
+  }
+  await repo.recordPublish(
+    done.map(({ item, result, hash }) => ({
+      itemId: item.id,
+      state: result.visible || visibleAfterPhotos.has(item.id) ? "live" : "hidden",
+      remoteProductId: result.productId,
+      remoteVariantId: result.variantId,
+      contentHash: hash,
+    })),
+    new Map(categories.flatMap((c) =>
+      c.marketplaceCategoryId === null ? [] : [[c.id, c.marketplaceCategoryId] as const])),
+  );
+  outcome.catalogSent += done.length;
+  for (const { item } of done) justSent.add(item.id);
+  // Forget only items not edited again while this send was running.
+  const now = new Map((await repo.listItems({ activeOnly: false })).map((item) => [item.id, item]));
+  const unchanged = done.filter(({ item }) => {
+    const current = now.get(item.id);
+    return current !== undefined && !photoFailed.has(item.id) &&
+      current.name === item.name &&
+      current.pricePaise === item.pricePaise &&
+      current.mrpPaise === item.mrpPaise &&
+      current.barcode === item.barcode &&
+      (current.description ?? "") === (item.description ?? "") &&
+      current.categoryId === item.categoryId &&
+      (current.brand ?? "") === (item.brand ?? "") &&
+      JSON.stringify(current.customAttributes ?? {}) === JSON.stringify(item.customAttributes ?? {}) &&
+      (current.catalogEntryId ?? null) === (item.catalogEntryId ?? null);
+  });
+  await clearBillingEdits(repo, unchanged.map(({ item }) => item.id), "send");
 }
 
 async function pushCatalog(
@@ -506,6 +646,21 @@ async function pullStock(
 
   const autoBootstrap = async (): Promise<string | null> => {
     attemptedBootstrap = true;
+    // Never silently overwrite local stock or discard unsent POS sales when
+    // pending or quarantined outbox rows exist for linked items.
+    const linkedExternalIds = new Set(
+      (await repo.listItems({ activeOnly: false }))
+        .filter((item) => item.remoteProductId !== null || item.remoteVariantId !== null)
+        .map((item) => externalIdOf(item.id, item.marketplaceExternalId)),
+    );
+    const blockedOutbox = [
+      ...(await repo.listOutbox("pending")),
+      ...(await repo.listOutbox("quarantined")),
+    ].filter((row) => linkedExternalIds.has(row.externalId));
+    if (blockedOutbox.length > 0) {
+      await repo.setAppSetting("sync.stock_bootstrap_required", "true");
+      throw new Error("Stock bootstrap required; reconcile pending local stock changes first.");
+    }
     await bootstrapStock(repo, connector, true);
     expectedCursor = await repo.getSyncCursor("stock");
     const nextStored = Number(expectedCursor ?? "0");
@@ -624,9 +779,12 @@ async function recordSnapshot(
   details = false,
   importListings = false,
   serverCatalog = false,
+  justSent: ReadonlySet<number> = new Set(),
+  linkedBefore: readonly Item[] = [],
 ): Promise<void> {
   try {
     const remoteItems = await connector.listRemoteItems();
+    await unlinkDeletedListings(repo, linkedBefore, remoteItems, outcome, justSent);
     if (importListings) {
       try {
         const imported = await pullMissingRemoteItems(repo, connector, remoteItems);
@@ -637,7 +795,7 @@ async function recordSnapshot(
       }
     }
     if (details) {
-      await pullFromRemote(repo, remoteItems, outcome, serverCatalog);
+      await pullFromRemote(repo, remoteItems, outcome, serverCatalog, justSent);
       try {
         const items = await repo.listItems({ activeOnly: false });
         const byExternal = new Map(items.map((i) => [externalIdOf(i.id, i.marketplaceExternalId), i]));
@@ -647,7 +805,7 @@ async function recordSnapshot(
           remoteItems,
           (externalId, productId) => {
             const item = byExternal.get(externalId);
-            return item?.remoteProductId === productId ? item.id : null;
+            return item?.remoteProductId === productId && !justSent.has(item.id) ? item.id : null;
           },
         );
         if (photos.pulled > 0) outcome.pulledPhotos = photos.pulled;
@@ -665,6 +823,56 @@ async function recordSnapshot(
 }
 
 /**
+ * A listing deleted on MyTownCart (the seller app or admin) leaves the local
+ * item linked to a product that no longer exists, so it kept showing "Live".
+ * The listing read is complete (it throws rather than stop early) and includes
+ * hidden products, so a linked item missing from it was deleted: unlink it and
+ * put it back to Billing-only. Publishing it again creates a fresh listing.
+ */
+async function unlinkDeletedListings(
+  repo: BillingRepository,
+  linkedBefore: readonly Item[],
+  remote: readonly RemoteItem[],
+  outcome: SyncOutcome,
+  justSent: ReadonlySet<number>,
+): Promise<void> {
+  const externalIds = new Set(remote.map((r) => r.externalId));
+  const productIds = new Set(remote.map((r) => r.productId));
+  const variantIds = new Set(remote.map((r) => r.variantId).filter(Boolean));
+  const gone = linkedBefore.filter((item) => {
+    if (justSent.has(item.id)) return false;
+    const externalId = externalIdOf(item.id, item.marketplaceExternalId);
+    if (item.remoteVariantId) {
+      return !externalIds.has(externalId) && !variantIds.has(item.remoteVariantId);
+    }
+    return !externalIds.has(externalId) && !productIds.has(item.remoteProductId!) &&
+      !externalIds.has(item.remoteProductId!);
+  });
+  if (gone.length === 0) return;
+  const current = new Map((await repo.listItems({ activeOnly: false })).map((item) => [item.id, item]));
+  const unlinkedIds: number[] = [];
+  for (const item of gone) {
+    // Re-linked or re-published since the listing was read: leave it alone.
+    if (current.get(item.id)?.remoteProductId !== item.remoteProductId) continue;
+    try {
+      await repo.applyReconcileFixes([{
+        itemId: item.id,
+        externalId: externalIdOf(item.id, item.marketplaceExternalId),
+        kind: "missing_remote",
+        pullToLocal: false,
+      }]);
+      unlinkedIds.push(item.id);
+    } catch (err) {
+      outcome.problems.push(`unlink ${item.name}: ${message(err)}`);
+    }
+  }
+  if (unlinkedIds.length > 0) {
+    await clearBillingEdits(repo, unlinkedIds);
+    outcome.unlinkedItems = unlinkedIds.length;
+  }
+}
+
+/**
  * A price or name edited on MyTownCart comes here, but only when this app has
  * not changed it since the last look (so a local edit is never overwritten; it
  * is pushed instead by the catalog step). The last look is `item.remoteHash`
@@ -675,6 +883,7 @@ async function pullFromRemote(
   remote: readonly RemoteItem[],
   outcome: SyncOutcome,
   serverCatalog = false,
+  justSent: ReadonlySet<number> = new Set(),
 ): Promise<void> {
   const byExternal = new Map(remote.map((r) => [r.externalId, r]));
   const priceFixes: ReconcileFix[] = [];
@@ -683,12 +892,19 @@ async function pullFromRemote(
   const descBaseline = await loadDescBaseline(repo);
   const nextBaseline: DescBaseline = {};
   const describedAs = new Map<number, string>();
+  // Billing-only or not-yet-sent edits keep Billing's name, price and description.
+  const billingEdits = await loadBillingEdits(repo);
   for (const item of await repo.listItems({ activeOnly: false })) {
     const r =
       byExternal.get(externalIdOf(item.id, item.marketplaceExternalId)) ??
       (item.remoteProductId === null ? undefined : byExternal.get(item.remoteProductId));
     if (!r || item.remoteProductId !== r.productId ||
         (item.remoteVariantId && item.remoteVariantId !== r.variantId)) continue;
+    if (billingEdits[String(item.id)] !== undefined || justSent.has(item.id)) {
+      const seen = descBaseline[r.externalId];
+      if (seen !== undefined) nextBaseline[r.externalId] = seen;
+      continue;
+    }
     const remoteDesc = r.description;
     if (remoteDesc !== undefined) {
       const localFp = descriptionFingerprint(item.description ?? "");
@@ -745,6 +961,8 @@ async function pullFromRemote(
       brand: item.brand,
       customAttributes: item.customAttributes,
       catalogEntryId: item.catalogEntryId,
+      variantGroup: item.variantGroup,
+      variantOptions: item.variantOptions,
     });
   }
   if (priceFixes.length > 0) {
@@ -776,6 +994,8 @@ async function pullFromRemote(
         brand: item.brand,
         customAttributes: item.customAttributes,
         catalogEntryId: item.catalogEntryId,
+        variantGroup: item.variantGroup,
+        variantOptions: item.variantOptions,
       });
     }
     outcome.pulledDescriptions = describedAs.size;
