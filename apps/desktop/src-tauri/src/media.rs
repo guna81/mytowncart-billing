@@ -201,4 +201,19 @@ mod tests {
         }
         assert!(is_safe_file_name("12.png"));
     }
+
+    #[test]
+    fn csp_allows_fetching_media_host_images() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let csp = conf["app"]["security"]["csp"].as_str().unwrap();
+        let directive = |name: &str| {
+            csp.split(';')
+                .map(str::trim)
+                .find_map(|part| part.strip_prefix(name).map(|rest| rest.split_whitespace().collect::<Vec<_>>()))
+                .unwrap_or_else(|| panic!("missing CSP directive: {name}"))
+        };
+        assert!(directive("img-src").contains(&"https://media.mytowncart.com"));
+        assert!(directive("connect-src").contains(&"https://media.mytowncart.com"));
+    }
 }

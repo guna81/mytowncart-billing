@@ -4,7 +4,11 @@ Reviewed against the working source on November 6, 2026.
 
 ## Release status
 
-The latest published installer is [v0.1.8](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.8).
+The latest published installer is [v0.1.9](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.9).
+
+### New in v0.1.9
+
+- **Desktop item photo sync fix:** allow the desktop app's Content Security Policy (`connect-src`) to fetch product photos from `https://media.mytowncart.com`, fixing missing item images after signing in with MyTownCart and shared catalog photo imports.
 
 ### New in v0.1.8
 
