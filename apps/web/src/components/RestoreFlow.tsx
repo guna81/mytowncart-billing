@@ -4,7 +4,7 @@
  * what is inside, then confirm. Used in Settings and on a brand-new install
  * (before the shop is even set up), which is the dead-PC recovery case.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   BACKUP_SETTINGS_KEY,
@@ -12,14 +12,22 @@ import {
   parseBackupSettings,
   restoreBackup,
 } from "@mytowncart-billing/backup";
+import type { CloudBackup } from "@mytowncart-billing/connector-mytowncart";
 
 import { t } from "../i18n";
+import { loadConnection } from "../lib/connection";
 import {
   hasRecoveryKey,
+  openBackupBytes,
   openBackupFile,
   saveRecoveryKey,
   type BackupOpenResult,
 } from "../lib/cryptoStore";
+import {
+  downloadDesktopCloudBackup,
+  hasBackupWriteScope,
+  listDesktopCloudBackups,
+} from "../lib/desktopCloudBackup";
 import { confirmAction, invoke, invokeRaw, pickPath } from "../lib/shell";
 import { getRepository } from "../lib/repository";
 import { isInTauri } from "../lib/tauri";
@@ -41,12 +49,36 @@ function errorText(err: unknown): string {
 }
 
 export function RestoreFlow() {
+  const [source, setSource] = useState<"file" | "cloud">("file");
+  const [cloudAvailable, setCloudAvailable] = useState(false);
+  const [cloudList, setCloudList] = useState<CloudBackup[] | null>(null);
+  const [cloudId, setCloudId] = useState("");
   const [path, setPath] = useState("");
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [result, setResult] = useState<{ kept: string; keySaved: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!isInTauri()) return;
+    void loadConnection()
+      .then((c) => setCloudAvailable(hasBackupWriteScope(c?.scopes)))
+      .catch(() => setCloudAvailable(false));
+  }, []);
+
+  useEffect(() => {
+    if (source !== "cloud" || !cloudAvailable || cloudList !== null) return;
+    void listDesktopCloudBackups()
+      .then((list) => {
+        setCloudList(list);
+        if (list[0] && !cloudId) setCloudId(list[0].id);
+      })
+      .catch((err) => {
+        setCloudList([]);
+        setError(t("backup.restore_failed", { message: errorText(err) }));
+      });
+  }, [source, cloudAvailable, cloudList, cloudId]);
 
   if (!isInTauri()) return <p className="text-gray-500">{t("backup.unsupported")}</p>;
 
@@ -84,7 +116,10 @@ export function RestoreFlow() {
     reset();
     setBusy(true);
     try {
-      const out = await openBackupFile(invokeRaw, path.trim(), key);
+      const out =
+        source === "cloud"
+          ? await openBackupBytes(await downloadDesktopCloudBackup(cloudId), key)
+          : await openBackupFile(invokeRaw, path.trim(), key);
       if (!out.ok) {
         setError(
           out.error === "wrong_key" || out.error === "bad_key"
@@ -143,28 +178,71 @@ export function RestoreFlow() {
   return (
     <div data-testid="backup-restore">
       <p className="text-gray-500">{t("backup.restore_intro")}</p>
-      <label className={`${labelCls} mt-2`}>
-        {t("backup.restore_path")}
-        <div className="flex gap-2">
-          <input
-            className={inputCls}
-            data-testid="backup-restore-path"
-            value={path}
-            onChange={(e) => {
-              setPath(e.target.value);
-              reset();
-            }}
-          />
+      {cloudAvailable ? (
+        <div className="mt-2 flex gap-2" data-testid="backup-restore-source">
           <button
             type="button"
-            className="mt-1 shrink-0 rounded border border-gray-300 bg-white px-3 py-2 text-sm"
-            data-testid="backup-restore-browse"
-            onClick={() => void browse()}
+            className={`rounded border px-3 py-1 text-xs font-medium ${source === "file" ? "border-blue-600 bg-blue-50 text-blue-700" : "border-gray-300 bg-white text-gray-700"}`}
+            onClick={() => { setSource("file"); reset(); }}
           >
-            {t("backup.browse")}
+            {t("backup.restore_source_file")}
+          </button>
+          <button
+            type="button"
+            className={`rounded border px-3 py-1 text-xs font-medium ${source === "cloud" ? "border-blue-600 bg-blue-50 text-blue-700" : "border-gray-300 bg-white text-gray-700"}`}
+            onClick={() => { setSource("cloud"); reset(); }}
+          >
+            {t("backup.restore_source_cloud")}
           </button>
         </div>
-      </label>
+      ) : null}
+      {source === "cloud" ? (
+        <label className={`${labelCls} mt-2`}>
+          {t("backup.restore_cloud_pick")}
+          <select
+            className={inputCls}
+            data-testid="backup-restore-cloud-select"
+            value={cloudId}
+            disabled={cloudList === null || cloudList.length === 0}
+            onChange={(e) => { setCloudId(e.target.value); reset(); }}
+          >
+            {cloudList === null ? (
+              <option value="">{t("backup.checking")}</option>
+            ) : cloudList.length === 0 ? (
+              <option value="">{t("backup.cloud_none")}</option>
+            ) : (
+              cloudList.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {new Date(b.createdAt).toLocaleString()} ({megabytes(b.sizeBytes)} MB)
+                </option>
+              ))
+            )}
+          </select>
+        </label>
+      ) : (
+        <label className={`${labelCls} mt-2`}>
+          {t("backup.restore_path")}
+          <div className="flex gap-2">
+            <input
+              className={inputCls}
+              data-testid="backup-restore-path"
+              value={path}
+              onChange={(e) => {
+                setPath(e.target.value);
+                reset();
+              }}
+            />
+            <button
+              type="button"
+              className="mt-1 shrink-0 rounded border border-gray-300 bg-white px-3 py-2 text-sm"
+              data-testid="backup-restore-browse"
+              onClick={() => void browse()}
+            >
+              {t("backup.browse")}
+            </button>
+          </div>
+        </label>
+      )}
       <label className={`${labelCls} mt-2`}>
         {t("backup.restore_key")}
         <input
@@ -211,7 +289,7 @@ export function RestoreFlow() {
           type="button"
           className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm"
           data-testid="backup-restore-check"
-          disabled={busy || path.trim() === "" || key.trim() === ""}
+          disabled={busy || (source === "cloud" ? cloudId === "" : path.trim() === "") || key.trim() === ""}
           onClick={() => void check()}
         >
           {busy && !opened ? t("backup.checking") : t("backup.check")}

@@ -144,17 +144,15 @@ export type BackupOpenResult =
   | { ok: false; error: "bad_key" | "wrong_key" | "not_backup" | "corrupt" };
 
 /**
- * Decrypts a backup file and reads what is inside, without restoring it.
- * Doubles as "verify this backup": success proves the file and key match.
+ * Decrypts raw backup bytes (from disk or cloud download) and reads what is
+ * inside, without restoring it.
  */
-export async function openBackupFile(
-  invokeRaw: InvokeRaw,
-  path: string,
+export async function openBackupBytes(
+  file: Uint8Array,
   typedKey: string | Uint8Array,
 ): Promise<BackupOpenResult> {
   const key = typeof typedKey === "string" ? parseRecoveryKey(typedKey) : typedKey;
   if (key === null) return { ok: false, error: "bad_key" };
-  const file = await readBackupRaw(invokeRaw, path);
   try {
     const out = await decryptSnapshot(file, key);
     const summary = summarizeBackup(out.plaintext);
@@ -173,6 +171,21 @@ export async function openBackupFile(
     if (message === "wrong_key") return { ok: false, error: "wrong_key" };
     return { ok: false, error: message === "corrupt" ? "corrupt" : "not_backup" };
   }
+}
+
+/**
+ * Decrypts a backup file and reads what is inside, without restoring it.
+ * Doubles as "verify this backup": success proves the file and key match.
+ */
+export async function openBackupFile(
+  invokeRaw: InvokeRaw,
+  path: string,
+  typedKey: string | Uint8Array,
+): Promise<BackupOpenResult> {
+  const key = typeof typedKey === "string" ? parseRecoveryKey(typedKey) : typedKey;
+  if (key === null) return { ok: false, error: "bad_key" };
+  const file = await readBackupRaw(invokeRaw, path);
+  return openBackupBytes(file, key);
 }
 
 /** Re-opens a freshly written backup with the stored key, to prove it is readable. */

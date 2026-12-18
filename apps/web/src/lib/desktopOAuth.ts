@@ -90,7 +90,7 @@ async function verifyDesktopOAuthShop(
     const authorizeUrl = connector.buildOAuthAuthorizeUrl({
       clientId,
       redirectUri,
-      scopes: [...CONNECT_SCOPES],
+      scopes: [...CONNECT_SCOPES, "backups"],
       state,
       codeChallenge,
     });

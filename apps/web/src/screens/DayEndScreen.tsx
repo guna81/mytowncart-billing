@@ -12,6 +12,7 @@ import type { DayEndClosure, DayEndExpectedCash } from "@mytowncart-billing/stor
 import { Button, PageHeader } from "../components/ui";
 import { t } from "../i18n";
 import { getRepository } from "../lib/repository";
+import { triggerDayEndBackup } from "../lib/autoBackup";
 import { useAppStore } from "../store/appStore";
 
 interface DenomDef {
@@ -123,6 +124,7 @@ export function DayEndScreen() {
       }
 
       setMessage("Day-end closing saved successfully.");
+      void triggerDayEndBackup();
       const updated = await repo.listDayEndClosures();
       setPastClosures(updated);
       bumpDataVersion();

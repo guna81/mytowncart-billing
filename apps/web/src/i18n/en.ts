@@ -806,6 +806,23 @@ export const en = {
   "hosted.signin_feat_sync_title": "Synced with MyTownCart",
   "hosted.signin_feat_sync_desc": "Publish your catalogue and keep stock accurate automatically.",
   "hosted.signin_trust": "Encrypted cloud backup · Local-first speed",
+  "hosted.storage_not_persisted": "Your browser did not guarantee permanent local storage and may clear site data when space is low. Keep cloud backups up to date (and save your recovery key in private mode).",
+  "hosted.size_approaching": "Your backup is approaching the 50 MB size limit. Consider removing unused item photos or switching to the desktop app.",
+  "hosted.size_exceeded": "Your backup exceeds the 50 MB cloud limit and could not be uploaded. Remove large item photos or contact support.",
+  "backup.cloud_title": "Cloud backup (MyTownCart, optional)",
+  "backup.cloud_intro": "Encrypted on this computer with your recovery key above before uploading. MyTownCart cannot open these backups.",
+  "backup.cloud_reconnect": "Sign out and sign in again on the MyTownCart tab to grant backup permission.",
+  "backup.cloud_enable": "Automatically back up to MyTownCart daily and after day-end closing",
+  "backup.cloud_now": "Back up to cloud now",
+  "backup.cloud_last": "Last cloud backup: {when}",
+  "backup.cloud_never": "No cloud backup has been uploaded yet.",
+  "backup.cloud_done": "Cloud backup uploaded.",
+  "backup.cloud_offline": "Connect to the internet to upload a cloud backup.",
+  "backup.cloud_failed": "Cloud backup failed: {message}",
+  "backup.cloud_none": "No desktop cloud backups found.",
+  "backup.restore_source_file": "Local file",
+  "backup.restore_source_cloud": "MyTownCart cloud",
+  "backup.restore_cloud_pick": "Choose a cloud backup",
 } as const;
 
 export type I18nKey = keyof typeof en;

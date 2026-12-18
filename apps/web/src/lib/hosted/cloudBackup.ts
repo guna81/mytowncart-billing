@@ -34,11 +34,24 @@ const BACKUP_LOCK_NAME = "mytowncart-billing-backup";
 export const WEB_BACKUP_FORMAT = "web-state-v1";
 export const WEB_BACKUP_SCHEMA = 1;
 const LAST_SUCCESS_KEY = "cloudBackup.lastSuccessAt";
+const LAST_SIZE_KEY = "cloudBackup.lastSnapshotBytes";
 /** Survives a reload: changes from the last session not yet in the cloud. */
 const PENDING_KEY = "cloudBackup.pending";
 export const MIN_INTERVAL_MS = 30 * 60_000;
 const FIRST_BACKUP_DELAY_MS = 60_000;
 const TICK_MS = 60_000;
+/** Matches backend BACKUP_MAX_SNAPSHOT_BYTES default (50 MB). */
+export const SNAPSHOT_MAX_BYTES = 50 * 1024 * 1024;
+export const SNAPSHOT_WARN_BYTES = Math.floor(SNAPSHOT_MAX_BYTES * 0.8);
+
+export type SizeWarning = "approaching" | "exceeded" | null;
+
+export function classifySnapshotSize(bytes: number | null): SizeWarning {
+  if (bytes === null || !Number.isFinite(bytes)) return null;
+  if (bytes >= SNAPSHOT_MAX_BYTES) return "exceeded";
+  if (bytes >= SNAPSHOT_WARN_BYTES) return "approaching";
+  return null;
+}
 
 export interface CloudBackupStatus {
   lastSuccessAt: string | null;
@@ -46,10 +59,38 @@ export interface CloudBackupStatus {
   running: boolean;
   /** Changes made since the last successful backup. */
   pending: boolean;
+  lastSnapshotBytes: number | null;
+  sizeWarning: SizeWarning;
+  /** true = browser granted persistent storage, false = browser may evict, null = unknown/unsupported. */
+  storagePersisted: boolean | null;
 }
 
-let status: CloudBackupStatus = { lastSuccessAt: null, lastError: null, running: false, pending: false };
+let status: CloudBackupStatus = {
+  lastSuccessAt: null,
+  lastError: null,
+  running: false,
+  pending: false,
+  lastSnapshotBytes: null,
+  sizeWarning: null,
+  storagePersisted: null,
+};
 const subscribers = new Set<() => void>();
+
+/**
+ * Ask the browser for persistent storage so IndexedDB is less likely to be
+ * evicted under disk pressure (e.g. Safari/iOS). Safe to call when unsupported.
+ */
+export async function requestPersistentStorage(): Promise<boolean | null> {
+  if (typeof navigator === "undefined" || !navigator.storage?.persist) return null;
+  try {
+    const already = navigator.storage.persisted ? await navigator.storage.persisted() : false;
+    const granted = already ? true : await navigator.storage.persist();
+    setStatus({ storagePersisted: granted });
+    return granted;
+  } catch {
+    return null;
+  }
+}
 
 function setStatus(patch: Partial<CloudBackupStatus>): void {
   status = { ...status, ...patch };
@@ -147,6 +188,8 @@ export function backupNow(persisted: PersistedRepository, verifyUpload = false):
       try {
         const now = new Date();
         const sealed = await sealState(structuredClone(persisted.memory.exportState()), key, now);
+        const sizeBytes = sealed.byteLength;
+        const sizeWarning = classifySnapshotSize(sizeBytes);
         const uploaded = await getConnector().uploadBackup(sealed, {
           appVersion: APP_VERSION,
           schemaVersion: WEB_BACKUP_SCHEMA,
@@ -157,8 +200,15 @@ export function backupNow(persisted: PersistedRepository, verifyUpload = false):
         }
         const iso = now.toISOString();
         await idbSet(LAST_SUCCESS_KEY, iso);
+        await idbSet(LAST_SIZE_KEY, sizeBytes);
         if (!changedDuringRun.value) await idbSet(PENDING_KEY, false);
-        setStatus({ lastSuccessAt: iso, lastError: null, pending: changedDuringRun.value });
+        setStatus({
+          lastSuccessAt: iso,
+          lastError: null,
+          pending: changedDuringRun.value,
+          lastSnapshotBytes: sizeBytes,
+          sizeWarning,
+        });
         broadcastTabEvent({ type: "backup_status", lastSuccessAt: iso, pending: changedDuringRun.value });
       } finally {
         stopLocal();
@@ -166,11 +216,13 @@ export function backupNow(persisted: PersistedRepository, verifyUpload = false):
       }
       return true;
     } catch (err) {
+      let extra: Partial<CloudBackupStatus> = {};
       if (err instanceof MarketplaceError) {
         if (err.code === "unauthorized" || err.code === "expired_token") onSignedOut?.();
         if (err.retryAfterSeconds) retryNotBefore = Date.now() + err.retryAfterSeconds * 1000;
+        if (err.status === 413) extra = { sizeWarning: "exceeded" };
       }
-      setStatus({ lastError: err instanceof Error ? err.message : String(err) });
+      setStatus({ lastError: err instanceof Error ? err.message : String(err), ...extra });
       return false;
     } finally {
       setStatus({ running: false });
@@ -204,8 +256,14 @@ export async function startCloudBackupScheduler(
 ): Promise<() => void> {
   onSignedOut = signedOut;
   const last = (await idbGet<string>(LAST_SUCCESS_KEY)) ?? null;
+  const lastSize = (await idbGet<number>(LAST_SIZE_KEY)) ?? null;
   const pendingFromLastSession = (await idbGet<boolean>(PENDING_KEY)) === true;
-  setStatus({ lastSuccessAt: last, pending: pendingFromLastSession });
+  setStatus({
+    lastSuccessAt: last,
+    pending: pendingFromLastSession,
+    lastSnapshotBytes: lastSize,
+    sizeWarning: classifySnapshotSize(lastSize),
+  });
   let firstChangeAt = 0;
 
   const due = (now: number): boolean => {

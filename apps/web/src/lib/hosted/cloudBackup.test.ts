@@ -3,7 +3,13 @@ import { describe, expect, it } from "vitest";
 
 import { generateRecoveryKey } from "@mytowncart-billing/backup";
 import { MemoryRepository, seedDemoData } from "@mytowncart-billing/storage";
-import { openSealed, sealState } from "./cloudBackup";
+import {
+  classifySnapshotSize,
+  openSealed,
+  sealState,
+  SNAPSHOT_MAX_BYTES,
+  SNAPSHOT_WARN_BYTES,
+} from "./cloudBackup";
 
 describe("hosted cloud backup sealing", () => {
   it("round-trips a shop through encrypt + gzip with the recovery key", async () => {
@@ -33,5 +39,14 @@ describe("hosted cloud backup sealing", () => {
     expect(await openSealed(sealed, generateRecoveryKey().text)).toEqual({ ok: false, error: "wrong_key" });
     expect(await openSealed(sealed, "not a key")).toEqual({ ok: false, error: "bad_key" });
     expect(await openSealed(new Uint8Array([1, 2, 3]), key.text)).toEqual({ ok: false, error: "corrupt" });
+  });
+
+  it("classifies snapshot sizes against warning and max limits", () => {
+    expect(classifySnapshotSize(null)).toBeNull();
+    expect(classifySnapshotSize(1024)).toBeNull();
+    expect(classifySnapshotSize(SNAPSHOT_WARN_BYTES - 1)).toBeNull();
+    expect(classifySnapshotSize(SNAPSHOT_WARN_BYTES)).toBe("approaching");
+    expect(classifySnapshotSize(SNAPSHOT_MAX_BYTES - 1)).toBe("approaching");
+    expect(classifySnapshotSize(SNAPSHOT_MAX_BYTES)).toBe("exceeded");
   });
 });

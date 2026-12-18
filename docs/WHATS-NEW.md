@@ -4,7 +4,13 @@ Reviewed against the working source on November 6, 2026.
 
 ## Release status
 
-The latest published installer is [v0.1.9](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.9).
+The latest published installer is [v0.1.10](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.10).
+
+### New in v0.1.10
+
+- **Photo sync reliability:** added a 30-second timeout on product photo downloads so a stalled request cannot freeze background sync, cleared the desktop sync lock automatically when the window reloads, and saved photo sync progress after each item instead of only at the end of a full sync.
+- **Desktop auto-backup & opt-in cloud backup:** added periodic (hourly, startup, focus, and reconnect) and day-end automatic local backups on desktop, plus optional zero-knowledge encrypted cloud backups (`desktop-mtbd-v2`) with restore support from MyTownCart cloud or a local file.
+- **Hosted web backup safeguards:** requested persistent browser storage on startup and added last-backup size reporting with warnings when approaching (40 MB) or exceeding (50 MB) the snapshot limit.
 
 ### New in v0.1.9
 

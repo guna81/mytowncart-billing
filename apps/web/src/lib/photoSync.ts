@@ -110,6 +110,7 @@ export async function syncPhotos(
         // It came from MyTownCart: never send it back.
         await repo.recordImageUploads([{ itemId, imageHash: hash, uploadedAt: localIsoTimestamp(new Date()) }]);
         next[r.externalId] = { r: remoteMain.id, l: hash };
+        await repo.setAppSetting(PHOTO_BASELINE_KEY, JSON.stringify(next));
         result.pulled += 1;
         continue;
       }
@@ -125,6 +126,7 @@ export async function syncPhotos(
           const sentId = sent && typeof sent === "object" ? sent.imageId : undefined;
           if (sentId) {
             next[r.externalId] = { r: sentId, l: main.imageHash };
+            await repo.setAppSetting(PHOTO_BASELINE_KEY, JSON.stringify(next));
             result.pushed += 1;
             continue;
           }

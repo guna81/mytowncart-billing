@@ -31,6 +31,7 @@ import {
 } from "../lib/cryptoStore";
 import { invoke, invokeRaw, pickPath } from "../lib/shell";
 import { RestoreFlow } from "./RestoreFlow";
+import { DesktopCloudBackupSection } from "./DesktopCloudBackupSection";
 import { getRepository } from "../lib/repository";
 import { isInTauri } from "../lib/tauri";
 
@@ -387,6 +388,8 @@ export function BackupPanel() {
               <p className="mt-2 text-red-600" data-testid="backup-error">{error}</p>
             ) : null}
           </div>
+
+          <DesktopCloudBackupSection keyReady={keyState === "ready"} />
 
           <div className="mt-4 border-t border-gray-100 pt-3">
             <h3 className="font-medium text-gray-800">{t("backup.restore")}</h3>

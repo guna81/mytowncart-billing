@@ -26,9 +26,10 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tauri::Manager;
 
-// Process-local coordination for desktop webviews. Deliberately no timeout: an
-// abandoned operation must not be assumed complete while its HTTP request may
-// still be running. Restarting the application clears an abandoned lock.
+// Process-local coordination for desktop webviews. Deliberately no timeout
+// while a page stays alive: an in-flight operation must not be assumed
+// complete while its HTTP request may still be running. When the owning
+// webview reloads, `release_window` clears its abandoned lock.
 #[derive(Default)]
 struct SyncCoordinator(Mutex<SyncCoordinatorState>);
 
@@ -38,27 +39,45 @@ struct SyncCoordinatorState {
     owner: Option<(String, u64)>,
 }
 
+impl SyncCoordinator {
+    fn acquire(&self, label: &str) -> Result<String, String> {
+        let mut coordinator = self.0.lock().map_err(|_| "Sync coordinator unavailable")?;
+        if coordinator.owner.is_some() {
+            return Err("Sync or reconciliation is already in progress on this desktop".into());
+        }
+        coordinator.next = coordinator.next.checked_add(1).ok_or("Sync coordinator exhausted")?;
+        let token = coordinator.next;
+        coordinator.owner = Some((label.to_owned(), token));
+        Ok(token.to_string())
+    }
+
+    fn release(&self, label: &str, token: &str) -> Result<(), String> {
+        let mut coordinator = self.0.lock().map_err(|_| "Sync coordinator unavailable")?;
+        if coordinator.owner.as_ref().is_some_and(|(owner_label, id)| owner_label == label && id.to_string() == token) {
+            coordinator.owner = None;
+            Ok(())
+        } else {
+            Err("Sync coordinator ownership mismatch".into())
+        }
+    }
+
+    fn release_window(&self, label: &str) {
+        if let Ok(mut coordinator) = self.0.lock() {
+            if coordinator.owner.as_ref().is_some_and(|(owner_label, _)| owner_label == label) {
+                coordinator.owner = None;
+            }
+        }
+    }
+}
+
 #[tauri::command]
 fn acquire_sync_coordinator(window: tauri::WebviewWindow, state: tauri::State<'_, SyncCoordinator>) -> Result<String, String> {
-    let mut coordinator = state.0.lock().map_err(|_| "Sync coordinator unavailable")?;
-    if coordinator.owner.is_some() {
-        return Err("Sync or reconciliation is already in progress on this desktop".into());
-    }
-    coordinator.next = coordinator.next.checked_add(1).ok_or("Sync coordinator exhausted")?;
-    let token = coordinator.next;
-    coordinator.owner = Some((window.label().to_owned(), token));
-    Ok(token.to_string())
+    state.acquire(window.label())
 }
 
 #[tauri::command]
 fn release_sync_coordinator(window: tauri::WebviewWindow, state: tauri::State<'_, SyncCoordinator>, token: String) -> Result<(), String> {
-    let mut coordinator = state.0.lock().map_err(|_| "Sync coordinator unavailable")?;
-    if coordinator.owner.as_ref().is_some_and(|(label, id)| label == window.label() && id.to_string() == token) {
-        coordinator.owner = None;
-        Ok(())
-    } else {
-        Err("Sync coordinator ownership mismatch".into())
-    }
+    state.release(window.label(), &token)
 }
 
 /// Upper bound for anything read from disk into memory (backups, photos).
@@ -1209,6 +1228,9 @@ pub fn run(driver_script: Option<String>) {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .on_page_load(move |win, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                win.state::<SyncCoordinator>().release_window(win.label());
+            }
             if payload.event() == tauri::webview::PageLoadEvent::Finished {
                 if let Some(script) = script.as_deref() {
                     let js = format!("{script};setTimeout(() => window.__MTC_DRIVER__.run(), 1500);");
@@ -1399,4 +1421,26 @@ pub fn run(driver_script: Option<String>) {
         ])
         .run(tauri::generate_context!())
         .expect("error while running MyTownCart Billing");
+}
+
+#[cfg(test)]
+mod sync_coordinator_tests {
+    use super::SyncCoordinator;
+
+    #[test]
+    fn release_window_clears_reloaded_owner_only() {
+        let coord = SyncCoordinator::default();
+        let token = coord.acquire("main").expect("first acquire");
+        assert!(coord.acquire("main").is_err(), "lock is held");
+
+        // Another window reloading must not clear main's lock.
+        coord.release_window("other");
+        assert!(coord.acquire("main").is_err(), "other window cannot clear lock");
+
+        // Reloading the owning window clears it so the new page can sync.
+        coord.release_window("main");
+        assert!(coord.release("main", &token).is_err(), "old token is invalid");
+        let next = coord.acquire("main").expect("acquire after reload");
+        assert_ne!(token, next);
+    }
 }

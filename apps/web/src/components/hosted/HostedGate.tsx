@@ -25,6 +25,7 @@ import { getConnector } from "../../lib/marketplace";
 import {
   downloadAndOpen,
   listWebBackups,
+  requestPersistentStorage,
   startCloudBackupScheduler,
   useCloudBackupStatus,
 } from "../../lib/hosted/cloudBackup";
@@ -307,6 +308,7 @@ export function HostedGate({ children }: { children: ReactNode }) {
         void clearConnection().then(() => broadcastTabEvent({ type: "signed_out" }));
       });
     }
+    void requestPersistentStorage();
     if (isStale()) return;
     setPhase({ kind: "ready" });
   }, []);

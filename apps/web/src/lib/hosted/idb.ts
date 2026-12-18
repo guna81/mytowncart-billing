@@ -63,18 +63,25 @@ export interface StorePatch {
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
+function wrapIdbError(err: DOMException | Error | null | undefined, fallback: string): Error {
+  if (err && (err.name === "QuotaExceededError" || ("code" in err && (err as DOMException).code === 22))) {
+    return new Error("storage_quota_exceeded");
+  }
+  return err ?? new Error(fallback);
+}
+
 function request<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error("IndexedDB request failed"));
+    req.onerror = () => reject(wrapIdbError(req.error, "IndexedDB request failed"));
   });
 }
 
 function waitTx(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error("IndexedDB transaction failed"));
-    tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
+    tx.onerror = () => reject(wrapIdbError(tx.error, "IndexedDB transaction failed"));
+    tx.onabort = () => reject(wrapIdbError(tx.error, "IndexedDB transaction aborted"));
   });
 }
 

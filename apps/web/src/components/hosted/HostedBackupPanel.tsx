@@ -90,7 +90,25 @@ export function HostedBackupPanel() {
         {status.lastSuccessAt
           ? t("hosted.last_backup", { when: new Date(status.lastSuccessAt).toLocaleString() })
           : t("hosted.never_backed_up")}
+        {status.lastSnapshotBytes !== null
+          ? ` (${(status.lastSnapshotBytes / (1024 * 1024)).toFixed(1)} MB)`
+          : ""}
       </p>
+      {status.storagePersisted === false ? (
+        <p className="rounded bg-amber-50 px-3 py-2 text-xs text-amber-800" data-testid="hosted-storage-not-persisted">
+          {t("hosted.storage_not_persisted")}
+        </p>
+      ) : null}
+      {status.sizeWarning === "approaching" ? (
+        <p className="rounded bg-amber-50 px-3 py-2 text-xs text-amber-800" data-testid="hosted-size-warning">
+          {t("hosted.size_approaching")}
+        </p>
+      ) : null}
+      {status.sizeWarning === "exceeded" ? (
+        <p className="rounded bg-red-50 px-3 py-2 text-xs text-red-700" data-testid="hosted-size-exceeded">
+          {t("hosted.size_exceeded")}
+        </p>
+      ) : null}
       {status.pending ? <p className="text-xs text-gray-500">{t("hosted.pending")}</p> : null}
       {status.lastError ? (
         <p className="text-sm text-red-700">{t("hosted.backup_failed", { message: status.lastError })}</p>

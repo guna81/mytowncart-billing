@@ -7,7 +7,7 @@ import { Layout } from "./components/Layout";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { PrintView } from "./print/PrintView";
 import { t } from "./i18n";
-import { checkAndRunAutoBackup } from "./lib/autoBackup";
+import { startDesktopAutoBackupScheduler } from "./lib/autoBackup";
 import { restoreCatalogConnection } from "./lib/connection";
 import { useAutoSync } from "./lib/autoSync";
 import { DIAGNOSTICS_KEY, setDiagnosticsEnabled } from "./lib/diagnostics";
@@ -77,6 +77,7 @@ export function App() {
   useEffect(() => {
     if (!loginChecked || needsLogin) return;
     let cancelled = false;
+    let stopAutoBackup: (() => void) | null = null;
     setBootError(null);
     void (async () => {
       try {
@@ -96,14 +97,17 @@ export function App() {
         setBooted(true);
         // No shop profile = first run or just reset: an empty backup would only
         // bury the owner's real backups under a newer, empty file.
-        if (p) void checkAndRunAutoBackup();
+        if (p) stopAutoBackup = startDesktopAutoBackupScheduler();
         void runUpdateCheck();
       } catch (err) {
         if (cancelled) return;
         setBootError(err instanceof Error ? err.message : String(err));
       }
     })();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      stopAutoBackup?.();
+    };
   }, [loginChecked, needsLogin, bootAttempt, setProfile, setShopLogo, setBooted, runUpdateCheck]);
 
   if (needsLogin) {

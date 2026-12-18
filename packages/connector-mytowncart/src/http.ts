@@ -77,6 +77,8 @@ function errorMessage(status: number, body: ErrorBody): string {
   return `Request failed (HTTP ${status}).`;
 }
 
+export const DEFAULT_DOWNLOAD_TIMEOUT_MS = 30_000;
+
 export class Http {
   constructor(private readonly opts: HttpOptions) {}
 
@@ -143,26 +145,45 @@ export class Http {
    * Download a public media file (a product photo). Sent WITHOUT the bearer
    * token: the media host is not the API and must never see the secret.
    */
-  async download(url: string, maxBytes: number): Promise<Uint8Array> {
+  async download(url: string, maxBytes: number, timeoutMs = DEFAULT_DOWNLOAD_TIMEOUT_MS): Promise<Uint8Array> {
     const parsed = new URL(url);
     const local = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
     if (parsed.protocol !== "https:" && !(local && parsed.protocol === "http:")) {
       throw new MarketplaceError("validation_error", "Photo address is not secure.", 0);
     }
-    let response: Response;
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+    let bytes: Uint8Array;
     try {
-      response = await this.opts.fetch(url, { method: "GET" });
-    } catch (err) {
-      throw new MarketplaceError(
-        "network_error",
-        err instanceof Error ? err.message : "Network request failed.",
-        0,
-      );
+      let response: Response;
+      try {
+        response = await this.opts.fetch(url, { method: "GET", signal: controller.signal });
+      } catch (err) {
+        throw new MarketplaceError(
+          "network_error",
+          timedOut ? "Photo download timed out." : err instanceof Error ? err.message : "Network request failed.",
+          0,
+        );
+      }
+      if (!response.ok) {
+        throw new MarketplaceError("server_error", `Photo download failed (${response.status}).`, response.status, retryAfterSeconds(response));
+      }
+      try {
+        bytes = new Uint8Array(await response.arrayBuffer());
+      } catch (err) {
+        throw new MarketplaceError(
+          "network_error",
+          timedOut ? "Photo download timed out." : err instanceof Error ? err.message : "Network request failed.",
+          0,
+        );
+      }
+    } finally {
+      clearTimeout(timer);
     }
-    if (!response.ok) {
-      throw new MarketplaceError("server_error", `Photo download failed (${response.status}).`, response.status, retryAfterSeconds(response));
-    }
-    const bytes = new Uint8Array(await response.arrayBuffer());
     if (bytes.byteLength > maxBytes) {
       throw new MarketplaceError("file_too_large", "Photo is too large.", 0);
     }

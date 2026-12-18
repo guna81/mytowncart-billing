@@ -163,4 +163,37 @@ describe("syncPhotos", () => {
     const saved = JSON.parse((await repo.getAppSetting("sync.photo_baseline")) ?? "{}") as Record<string, unknown>;
     expect(saved).not.toHaveProperty("itm_999");
   });
+
+  it("persists each pulled photo baseline entry before moving to the next item", async () => {
+    const repo = new MemoryRepository();
+    const id1 = await repo.upsertItem({
+      name: "One", barcode: "", categoryId: null, unitKind: "count", pricePaise: 100, mrpPaise: 100,
+      taxRateBp: 0, openingStockMilli: 0, isActive: true,
+    });
+    const id2 = await repo.upsertItem({
+      name: "Two", barcode: "", categoryId: null, unitKind: "count", pricePaise: 100, mrpPaise: 100,
+      taxRateBp: 0, openingStockMilli: 0, isActive: true,
+    });
+    let releaseSecond!: () => void;
+    let baselineWhenSecondStarted: Record<string, unknown> | null = null;
+    const connector = {
+      downloadImage: async (url: string) => {
+        if (url.endsWith("2.webp")) {
+          baselineWhenSecondStarted = JSON.parse((await repo.getAppSetting("sync.photo_baseline")) ?? "{}") as Record<string, unknown>;
+          await new Promise<void>((resolve) => { releaseSecond = resolve; });
+          return JPEG2;
+        }
+        return JPEG;
+      },
+    } as unknown as MarketplaceConnector;
+    const items: RemoteItem[] = [
+      { externalId: `itm_${id1}`, productId: "p1", variantId: "v1", stockUnits: 0, pricePaise: 100, isActive: true, mainImage: { id: "r1", url: "https://media.example/1.webp", uploadedAt: "2026-11-11T10:00:00+05:30" } },
+      { externalId: `itm_${id2}`, productId: "p2", variantId: "v2", stockUnits: 0, pricePaise: 100, isActive: true, mainImage: { id: "r2", url: "https://media.example/2.webp", uploadedAt: "2026-11-11T10:00:00+05:30" } },
+    ];
+    const pending = syncPhotos(repo, connector, items, (ext) => (ext === `itm_${id1}` ? id1 : id2));
+    while (!baselineWhenSecondStarted) await new Promise((r) => setTimeout(r, 5));
+    expect(baselineWhenSecondStarted).toHaveProperty(`itm_${id1}`);
+    releaseSecond();
+    await pending;
+  });
 });
