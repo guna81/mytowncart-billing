@@ -2,7 +2,9 @@
 /** Thermal receipt: "compact" (one line per item) or "detailed" (GST table, more room). */
 import { amountInWords, formatPaise } from "@mytowncart-billing/core";
 import type { BillDetail } from "@mytowncart-billing/storage";
+import type { ReactNode } from "react";
 import { t } from "../i18n";
+import { formatDateTime } from "../lib/formatDate";
 import { paymentModeLabel } from "../lib/labels";
 import type { BillView } from "./billView";
 import { invoiceTitle } from "./InvoiceTemplates";
@@ -10,10 +12,10 @@ import { itemDetails, percent, qtyText, rupees, ShopHeader, TermsBlock, UpiBlock
 
 export function ReceiptDoc({ bill, view, shop, on, template }: { bill: BillDetail; view: BillView; shop: Shop; on: Toggles; template: string }) {
   const detailed = template === "detailed";
-  const row = (label: string, value: string, strong = false) => (
+  const row = (label: ReactNode, value: string, strong = false) => (
     <div className={`flex justify-between gap-2 ${strong ? "text-sm font-bold" : ""}`}>
       <span>{label}</span>
-      <span>{value}</span>
+      <span className="shrink-0">{value}</span>
     </div>
   );
   const rule = <hr className="my-1 border-dashed" />;
@@ -24,7 +26,7 @@ export function ReceiptDoc({ bill, view, shop, on, template }: { bill: BillDetai
       {rule}
       <p className="text-center font-bold uppercase">{invoiceTitle(view)}</p>
       {view.composition ? <p className="text-center">{t("doc.composition_declaration")}</p> : null}
-      <p>{bill.number} · {new Date(bill.createdAt).toLocaleString()}{bill.status === "void" ? ` · ${t("print.void_copy")}` : ""}</p>
+      <p>{bill.number} · {formatDateTime(bill.createdAt)}{bill.status === "void" ? ` · ${t("print.void_copy")}` : ""}</p>
       {view.buyer ? <p>{t("bills.customer")}: {view.buyer.name}{view.buyer.phone ? ` (${view.buyer.phone})` : ""}</p> : null}
       {detailed && view.buyer?.address ? <p>{view.buyer.address}</p> : null}
       {view.buyer?.gstin ? <p>GSTIN {view.buyer.gstin}</p> : null}
@@ -43,7 +45,10 @@ export function ReceiptDoc({ bill, view, shop, on, template }: { bill: BillDetai
                 {row(`${qtyText(line, on)} × ${formatPaise(line.ratePaise)}`, formatPaise(line.totalPaise))}
               </>
             ) : (
-              row(`${line.name} ${qtyText(line, on)}×${formatPaise(line.ratePaise)}`, formatPaise(line.totalPaise))
+              row(
+                <>{line.name} <span className="whitespace-nowrap">{qtyText(line, on)}×{formatPaise(line.ratePaise)}</span></>,
+                formatPaise(line.totalPaise),
+              )
             )}
             {details.length ? <p className="text-[10px] text-gray-600">{details.join(" · ")}</p> : null}
           </div>

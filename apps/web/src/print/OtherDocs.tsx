@@ -3,6 +3,7 @@
 import { amountInWords, formatPaise, formatQty, splitGst } from "@mytowncart-billing/core";
 import type { BillDetail, CreditNote } from "@mytowncart-billing/storage";
 import { t } from "../i18n";
+import { formatDate, formatDateTime } from "../lib/formatDate";
 import { paymentModeLabel } from "../lib/labels";
 import type { BillView } from "./billView";
 import { itemDetails, qtyText, rupees, ShopHeader, SignBlock, TermsBlock, type Shop, type Toggles } from "./parts";
@@ -22,8 +23,8 @@ export function CreditNoteDoc({ creditNote, bill, view, shop, on, template }: {
     <div className={`text-xs ${detailed ? "" : "mx-auto max-w-lg font-mono leading-tight"}`} data-testid="credit-note-doc">
       <ShopHeader shop={shop} on={on} center={!detailed} />
       <p className="my-2 border-y border-gray-400 py-1 text-center text-sm font-bold uppercase">{t("print.credit_note")}</p>
-      <p>{creditNote.number} · {new Date(creditNote.createdAt).toLocaleDateString()}</p>
-      {bill ? <p>{t("doc.against_bill", { number: bill.number, date: new Date(bill.createdAt).toLocaleDateString() })}</p> : null}
+      <p>{creditNote.number} · {formatDate(creditNote.createdAt)}</p>
+      {bill ? <p>{t("doc.against_bill", { number: bill.number, date: formatDate(bill.createdAt) })}</p> : null}
       {view?.buyer ? <p>{t("bills.customer")}: {view.buyer.name}{view.buyer.gstin ? ` · GSTIN ${view.buyer.gstin}` : ""}</p> : null}
       <p>{t("doc.reason")}: {creditNote.reason}</p>
       <table className="mt-2 w-full border-collapse text-left">
@@ -72,8 +73,8 @@ export function ChallanDoc({ bill, view, shop, on, template, vehicleNo }: {
         <div className="text-right">
           <h2 className="text-lg font-bold uppercase">{t("doc.challan")}</h2>
           <p className="font-mono">DC-{bill.number}</p>
-          <p>{new Date(bill.createdAt).toLocaleDateString()}</p>
-          <p>{t("doc.against_bill", { number: bill.number, date: new Date(bill.createdAt).toLocaleDateString() })}</p>
+          <p>{formatDate(bill.createdAt)}</p>
+          <p>{t("doc.against_bill", { number: bill.number, date: formatDate(bill.createdAt) })}</p>
           {vehicleNo ? <p>{t("doc.vehicle_no")}: {vehicleNo}</p> : null}
         </div>
       </div>
@@ -130,7 +131,7 @@ export function PaymentReceiptDoc({ payment, shop, on, template }: { payment: Pa
     <div className={page ? "space-y-3 text-sm" : "space-y-1 font-mono text-xs"} data-testid="payment-receipt-doc">
       <ShopHeader shop={shop} on={on} center={!page} />
       <p className="border-y border-gray-400 py-1 text-center font-bold uppercase">{t("doc.payment_receipt")}</p>
-      <p>{payment.number} · {new Date(payment.date).toLocaleString()}</p>
+      <p>{payment.number} · {formatDateTime(payment.date)}</p>
       <p>{t("doc.received_from")}: {payment.customerName}</p>
       <p className="text-base font-bold">{rupees(payment.amountPaise)} · {payment.mode === "bank" ? t("doc.bank") : paymentModeLabel(payment.mode as "cash")}</p>
       {on.amountInWords ? <p className="italic">{amountInWords(payment.amountPaise)}</p> : null}

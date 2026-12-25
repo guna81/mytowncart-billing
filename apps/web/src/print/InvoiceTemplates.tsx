@@ -6,6 +6,7 @@
 import { amountInWords, formatPaise } from "@mytowncart-billing/core";
 import type { BillDetail } from "@mytowncart-billing/storage";
 import { t } from "../i18n";
+import { formatDateTime } from "../lib/formatDate";
 import { paymentModeLabel } from "../lib/labels";
 import type { BillView } from "./billView";
 import {
@@ -54,7 +55,7 @@ export function InvoiceDoc({ bill, view, shop, on, template, proforma }: Invoice
         <div className="text-right">
           <h2 className="text-lg font-bold uppercase">{invoiceTitle(view, proforma)}</h2>
           <p className="font-mono font-bold">{bill.number}</p>
-          <p>{new Date(bill.createdAt).toLocaleString()}</p>
+          <p>{formatDateTime(bill.createdAt)}</p>
           {!proforma ? <p>{t("bill.fy", { fy: bill.fy })}</p> : null}
           {bill.status === "void" ? <p className="font-bold text-red-600">{t("print.void_copy")}</p> : null}
         </div>

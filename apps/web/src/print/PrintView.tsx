@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 import { effectiveToggles, formatPaise, type DocType } from "@mytowncart-billing/core";
 import type { BillDetail, CreditNote, Customer, DayEndClosure, ShopProfile } from "@mytowncart-billing/storage";
 import { t } from "../i18n";
+import { formatTime } from "../lib/formatDate";
 import { getRepository } from "../lib/repository";
 import { useAppStore } from "../store/appStore";
 import { buildBillView } from "./billView";
@@ -42,7 +43,7 @@ function ZReportDoc({
         </div>
         <div className="flex justify-between">
           <span>Closed At:</span>
-          <span>{new Date(data.createdAt).toLocaleTimeString()}</span>
+          <span>{formatTime(data.createdAt)}</span>
         </div>
         {data.userName && (
           <div className="flex justify-between">

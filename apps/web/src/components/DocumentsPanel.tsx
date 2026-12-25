@@ -20,6 +20,7 @@ import { t, type I18nKey } from "../i18n";
 import { getRepository } from "../lib/repository";
 import { useAppStore } from "../store/appStore";
 import { DocumentPreview } from "./DocumentPreview";
+import { TemplateSkeleton } from "./TemplateSkeleton";
 
 const input = "mt-1 w-full rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900";
 const label = "block text-xs font-medium text-gray-700";
@@ -137,10 +138,11 @@ export function DocumentsPanel() {
                 data-testid={`doc-template-${id}`}
                 aria-pressed={settings.docs[type].template === id}
                 onClick={() => patchDoc({ template: id })}
-                className={`flex-1 rounded-lg border px-2 py-1.5 text-xs font-semibold ${
+                className={`flex flex-1 flex-col gap-1.5 rounded-lg border-2 p-1.5 text-xs font-semibold ${
                   settings.docs[type].template === id ? "border-blue-500 bg-blue-50 text-blue-700" : "border-gray-200 text-gray-700"
                 }`}
               >
+                <TemplateSkeleton type={type} template={id} />
                 {t(`doc.template.${id}` as I18nKey)}
               </button>
             ))}

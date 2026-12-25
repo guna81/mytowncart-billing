@@ -25,3 +25,8 @@ Summary: two templates per document, on/off switches with shop-type presets, sig
 - Proforma is not saved; a challan is printed from a saved bill only.
 - GSTR-1 has no separate B2C-large table.
 - Two browser tests fail here and on the last commit: `stock-audit`, `ui-open-issues` (add item keyboard).
+
+## Later the same day
+- Printed dates use one format (`25 Dec 2026`) instead of the device locale.
+- Compact receipt: quantity and price wrap together, not mid-way.
+- Settings > Documents: each template button shows a small drawing of the layout.
