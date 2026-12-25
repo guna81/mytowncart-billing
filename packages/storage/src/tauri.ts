@@ -146,6 +146,7 @@ function rowToBillSummary(r: Row): BillSummary {
     notes: str(r.notes ?? ""),
     createdAt: str(r.created_at),
     voidedAt: r.voided_at == null ? null : str(r.voided_at),
+    snapshotJson: str(r.snapshot_json ?? ""),
     voidReason: r.void_reason == null ? null : str(r.void_reason),
   };
 }
@@ -165,7 +166,7 @@ const ITEM_CATALOG_SCOPE = `(${CONNECTED_MODE} IS NULL OR ${CONNECTED_MODE} = '1
 const BILL_SELECT =
   "SELECT b.id, b.number, b.fy, b.status, b.customer_id, cu.name AS customer_name, " +
   "b.subtotal_paise, b.tax_paise, b.total_paise, b.discount_paise, b.round_off_paise, b.notes, " +
-  "b.created_at, b.voided_at, b.void_reason " +
+  "b.created_at, b.voided_at, b.void_reason, b.snapshot_json " +
   "FROM bills b LEFT JOIN customers cu ON cu.id = b.customer_id";
 
 function itemToPayload(input: ItemInput, now: string): Record<string, unknown> {

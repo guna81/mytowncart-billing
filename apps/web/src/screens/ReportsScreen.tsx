@@ -209,6 +209,7 @@ export function ReportsScreen() {
     .map((cn) => ({
       number: cn.number,
       billNumber: billMap.get(cn.billId) || `INV-${cn.billId}`,
+      customerGstin: customersMap.get(bills.find((b) => b.id === cn.billId)?.customerId ?? -1)?.gstin,
       createdAt: cn.createdAt,
       subtotalPaise: cn.subtotalPaise,
       taxPaise: cn.taxPaise,

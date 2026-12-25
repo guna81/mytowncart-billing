@@ -13,6 +13,7 @@ import type { BillDetail, CreditNote, Customer } from "@mytowncart-billing/stora
 import { CreditNoteModal } from "../components/CreditNoteModal";
 import { Money, PageHeader, Badge } from "../components/ui";
 import { t, type I18nKey } from "../i18n";
+import { DOC_TEMPLATES } from "@mytowncart-billing/core";
 import { paymentModeLabel } from "../lib/labels";
 import { getRepository } from "../lib/repository";
 import { useIsOwner } from "../lib/roles";
@@ -25,9 +26,12 @@ export function BillDetailScreen() {
   const billId = Number(id);
   const profile = useAppStore((s) => s.profile);
   const requestPrint = useAppStore((s) => s.requestPrint);
+  const defaultInvoiceTemplate = useAppStore((s) => s.docSettings.docs.invoice.template);
+  const [vehicleNo, setVehicleNo] = useState("");
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
   const dataVersion = useAppStore((s) => s.dataVersion);
 
+  const [selectedTemplate, setSelectedTemplate] = useState(defaultInvoiceTemplate);
   const [bill, setBill] = useState<BillDetail | null>(null);
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [creditNotes, setCreditNotes] = useState<CreditNote[]>([]);
@@ -36,6 +40,10 @@ export function BillDetailScreen() {
   const [reason, setReason] = useState("");
   const [voidError, setVoidError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedTemplate(defaultInvoiceTemplate);
+  }, [defaultInvoiceTemplate]);
 
   useEffect(() => {
     let cancelled = false;
@@ -242,14 +250,66 @@ export function BillDetailScreen() {
           >
             🖨️ {t("bill.reprint_receipt")}
           </button>
-          <button
-            type="button"
-            data-testid="bill-print-invoice"
-            className="rounded-lg border border-gray-300 bg-white px-3.5 py-2 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50 transition-colors"
-            onClick={() => requestPrint({ billId: bill.id, variant: "invoice-a4" })}
-          >
-            📄 {t("bill.print_invoice")}
-          </button>
+          <div className="inline-flex items-center rounded-lg border border-gray-300 bg-white shadow-sm overflow-hidden">
+            <button
+              type="button"
+              data-testid="bill-print-invoice"
+              className="px-3.5 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 transition-colors cursor-pointer"
+              onClick={() =>
+                requestPrint({
+                  billId: bill.id,
+                  variant: "invoice-a4",
+                  invoiceTemplate: selectedTemplate,
+                })
+              }
+            >
+              📄 {t("bill.print_invoice")}
+            </button>
+            <div
+              className="flex items-center border-l border-gray-200 bg-gray-50 p-1 gap-0.5"
+              role="group"
+              aria-label={t("settings.invoice_template")}
+            >
+              {DOC_TEMPLATES.invoice.map((id) => {
+                const active = selectedTemplate === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    data-testid={`bill-invoice-template-${id}`}
+                    aria-pressed={active}
+                    onClick={() => setSelectedTemplate(id)}
+                    className={`rounded-md px-2 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? "bg-white text-blue-700 shadow-2xs ring-1 ring-gray-200"
+                        : "text-gray-600 hover:text-gray-900"
+                    }`}
+                  >
+                    {t(`doc.template.${id}` as I18nKey)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          {bill.status === "active" ? (
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                data-testid="bill-print-challan"
+                className="rounded-lg border border-gray-300 bg-white px-3.5 py-2 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50"
+                onClick={() => requestPrint({ billId: bill.id, variant: "challan", vehicleNo: vehicleNo.trim() || undefined })}
+              >
+                {t("doc.print_challan")}
+              </button>
+              <input
+                className="w-32 rounded-lg border border-gray-300 px-2 py-2 text-sm"
+                placeholder={t("doc.vehicle_no")}
+                aria-label={t("doc.vehicle_no")}
+                value={vehicleNo}
+                onChange={(e) => setVehicleNo(e.target.value)}
+              />
+            </div>
+          ) : null}
           {bill.status === "active" ? (
             <button
               type="button"

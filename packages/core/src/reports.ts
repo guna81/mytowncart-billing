@@ -13,6 +13,7 @@ export interface ReportBillLine {
   qtyMilli: number;
   totalPaise: number;
   taxPaise: number;
+  hsnCode?: string;
 }
 
 export interface ReportBill {
@@ -24,6 +25,9 @@ export interface ReportBill {
   subtotalPaise: number;
   taxPaise: number;
   totalPaise: number;
+  customerId?: number | null;
+  /** Extra bill details as saved (place of supply, units). */
+  snapshotJson?: string;
   lines: ReportBillLine[];
   payments: { mode: PaymentMode; amountPaise: number }[];
 }

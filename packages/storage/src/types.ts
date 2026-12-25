@@ -295,6 +295,8 @@ export interface BillSummary {
   createdAt: string;
   voidedAt: string | null;
   voidReason: string | null;
+  /** JSON `BillSnapshot`; "" or absent on bills saved before 0.1.11. */
+  snapshotJson?: string;
 }
 
 export interface BillLineRow {

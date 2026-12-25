@@ -4,6 +4,7 @@ import { formatPaise, parsePaise } from "@mytowncart-billing/core";
 import type { Customer, CustomerLedgerSummary } from "@mytowncart-billing/storage";
 import { t } from "../i18n";
 import { getRepository } from "../lib/repository";
+import { useAppStore } from "../store/appStore";
 import { formatDate } from "../lib/formatDate";
 import { EmptyState, PageHeader } from "../components/ui";
 import { CustomerDialog } from "../components/CustomerDialog";
@@ -25,6 +26,8 @@ function ReceivePaymentDialog({
   const [paymentMode, setPaymentMode] = useState<"cash" | "upi" | "card" | "bank">("cash");
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [printSlip, setPrintSlip] = useState(false);
+  const requestPrint = useAppStore((s) => s.requestPrint);
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -33,12 +36,27 @@ function ReceivePaymentDialog({
       setError(t("pos.error.insufficient"));
       return;
     }
-    await getRepository().recordCustomerPayment({
+    const id = await getRepository().recordCustomerPayment({
       customerId: customer.id,
       amountPaise: parsed,
       mode: paymentMode,
       notes: notes.trim() || undefined,
     });
+    if (printSlip) {
+      const ledger = await getRepository().getCustomerLedger(customer.id);
+      requestPrint({
+        variant: "payment-receipt",
+        payment: {
+          number: `RC-${String(id).padStart(4, "0")}`,
+          customerName: customer.name,
+          amountPaise: parsed,
+          mode: paymentMode,
+          date: new Date().toISOString(),
+          balancePaise: ledger.outstandingBalancePaise,
+          notes: notes.trim() || undefined,
+        },
+      });
+    }
     onSuccess();
   };
 
@@ -95,6 +113,10 @@ function ReceivePaymentDialog({
 
         {error ? <p className="mt-2 text-sm text-red-600">{error}</p> : null}
 
+        <label className="mt-3 flex items-center gap-2 text-sm text-gray-700">
+          <input type="checkbox" checked={printSlip} onChange={(e) => setPrintSlip(e.target.checked)} />
+          {t("doc.print_receipt")}
+        </label>
         <div className="mt-4 flex justify-end gap-2">
           <button
             type="button"

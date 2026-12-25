@@ -58,5 +58,7 @@ body.printing .print-area {
   }
   .print-area.a4-invoice {
     width: 100%;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 }

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { create } from "zustand";
 
-import { APP_VERSION } from "@mytowncart-billing/core";
-import type { DayEndClosure, ShopProfile, User } from "@mytowncart-billing/storage";
+import { APP_VERSION, parseDocumentSettings, type DocumentSettings } from "@mytowncart-billing/core";
+import type { BillDetail, DayEndClosure, ShopProfile, User } from "@mytowncart-billing/storage";
+import type { PaymentSlip } from "../print/OtherDocs";
 import { isInTauri } from "../lib/tauri";
 import { checkForUpdate, type UpdateCheckResult } from "../lib/updateCheck";
 
@@ -10,7 +11,12 @@ export interface PrintJob {
   billId?: number;
   creditNoteId?: number;
   dayEndData?: DayEndClosure;
-  variant: "receipt-58" | "receipt-80" | "invoice-a4" | "credit-note-80" | "credit-note-a4" | "z-report";
+  variant: "receipt-58" | "receipt-80" | "invoice-a4" | "credit-note-80" | "credit-note-a4" | "z-report" | "proforma" | "challan" | "payment-receipt";
+  invoiceTemplate?: string;
+  /** A bill that was never saved (proforma). */
+  draft?: BillDetail;
+  payment?: PaymentSlip;
+  vehicleNo?: string;
 }
 
 export type SupportedLocale = "en" | "hi" | "ta";
@@ -19,6 +25,10 @@ interface AppState {
   booted: boolean;
   profile: ShopProfile | null;
   shopLogo: string | null;
+  /** Data URLs printed above the signatory line on A4 documents. */
+  shopSignature: string | null;
+  shopSeal: string | null;
+  setSignImages(shopSignature: string | null, shopSeal: string | null): void;
   /** Set once `me()` reports it; drives the honest "pending store approval" state. */
   sellerIsApproved: boolean | null;
   setSellerIsApproved(approved: boolean | null): void;
@@ -29,6 +39,10 @@ interface AppState {
   printJob: PrintJob | null;
   requestPrint(job: PrintJob): void;
   clearPrintJob(): void;
+
+  /** Templates, switches and payment details for every printed document. */
+  docSettings: DocumentSettings;
+  setDocSettings(settings: DocumentSettings): void;
 
   /** Bumped whenever bills/items change so list screens can refetch. */
   dataVersion: number;
@@ -77,6 +91,9 @@ export const useAppStore = create<AppState>((set) => ({
   booted: false,
   profile: null,
   shopLogo: null,
+  shopSignature: null,
+  shopSeal: null,
+  setSignImages: (shopSignature, shopSeal) => set({ shopSignature, shopSeal }),
   sellerIsApproved: null,
   setSellerIsApproved: (sellerIsApproved) => set({ sellerIsApproved }),
   setProfile: (profile) => set({ profile }),
@@ -86,6 +103,9 @@ export const useAppStore = create<AppState>((set) => ({
   printJob: null,
   requestPrint: (job) => set({ printJob: job }),
   clearPrintJob: () => set({ printJob: null }),
+
+  docSettings: parseDocumentSettings(null),
+  setDocSettings: (docSettings) => set({ docSettings }),
 
   dataVersion: 0,
   bumpDataVersion: () => set((s) => ({ dataVersion: s.dataVersion + 1 })),

@@ -257,6 +257,7 @@ For code contributions, read the [contribution guide](CONTRIBUTING.md).
 ## Documentation
 
 - [Recent improvements and release status](docs/WHATS-NEW.md)
+- [Supported shop types](docs/SUPPORTED-SHOPS.md)
 - [LAN browser access (development)](docs/LAN.md)
 - [Documentation overview](docs/README.md)
 - [Shop setup and pilot guide](docs/PILOT.md)

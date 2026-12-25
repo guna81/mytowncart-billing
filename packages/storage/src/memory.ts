@@ -639,6 +639,7 @@ export class MemoryRepository implements BillingRepository {
       discountPaise: bill.discountPaise ?? 0,
       roundOffPaise: bill.roundOffPaise ?? 0,
       notes: bill.notes ?? "",
+      snapshotJson: bill.snapshotJson ?? "",
       createdAt: bill.createdAt,
       voidedAt: null,
       voidReason: null,
@@ -712,8 +713,11 @@ export class MemoryRepository implements BillingRepository {
       subtotalPaise: b.subtotalPaise,
       taxPaise: b.taxPaise,
       totalPaise: b.totalPaise,
+      customerId: b.customerId,
+      snapshotJson: b.snapshotJson,
       lines: b.lines.map((l) => ({
         itemId: l.itemId,
+        hsnCode: l.hsnCode,
         nameSnapshot: l.nameSnapshot,
         qtyMilli: l.qtyMilli,
         totalPaise: l.totalPaise,
@@ -1292,6 +1296,14 @@ export class MemoryRepository implements BillingRepository {
         .filter((l) => l.itemId === itemId)
         .reduce((s, l) => s + l.qtyMilli, 0);
       if (returned + qty > sold) throw new Error(`cannot return more than was sold for item ${itemId}`);
+      const billed = bill.lines.filter((l) => l.itemId === itemId).reduce((s, l) => s + l.totalPaise, 0);
+      const refunded = [...this.creditNotes.values()]
+        .filter((n) => n.billId === payload.billId)
+        .flatMap((n) => n.lines)
+        .concat(payload.lines as CreditNoteLine[])
+        .filter((l) => l.itemId === itemId)
+        .reduce((s, l) => s + l.totalPaise, 0);
+      if (refunded > billed) throw new Error(`cannot refund more than was charged for item ${itemId}`);
     }
 
     const fy = bill.fy;

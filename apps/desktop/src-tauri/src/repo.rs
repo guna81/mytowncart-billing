@@ -1300,6 +1300,8 @@ pub struct NewBillPayload {
     pub round_off_paise: i64,
     #[serde(default)]
     pub notes: String,
+    #[serde(default)]
+    pub snapshot_json: String,
     /// Loyalty points earned / redeemed by this sale; applied in the bill's transaction.
     #[serde(default)]
     pub loyalty_earned: i64,
@@ -1318,6 +1320,7 @@ pub struct ReportBillLine {
     pub qty_milli: i64,
     pub total_paise: i64,
     pub tax_paise: i64,
+    pub hsn_code: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1337,6 +1340,8 @@ pub struct ReportBillData {
     pub subtotal_paise: i64,
     pub tax_paise: i64,
     pub total_paise: i64,
+    pub customer_id: Option<i64>,
+    pub snapshot_json: String,
     pub lines: Vec<ReportBillLine>,
     pub payments: Vec<ReportBillPayment>,
 }
@@ -1346,7 +1351,7 @@ pub fn get_bills_report_data(
     from: Option<&str>,
     to: Option<&str>,
 ) -> RepoResult<Vec<ReportBillData>> {
-    let mut sql = "SELECT id, number, status, created_at, subtotal_paise, tax_paise, total_paise FROM bills".to_string();
+    let mut sql = "SELECT id, number, status, created_at, subtotal_paise, tax_paise, total_paise, customer_id, snapshot_json FROM bills".to_string();
     let mut where_clauses = Vec::new();
     let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
@@ -1380,12 +1385,15 @@ pub fn get_bills_report_data(
                 r.get::<_, i64>(4)?,
                 r.get::<_, i64>(5)?,
                 r.get::<_, i64>(6)?,
+                r.get::<_, Option<i64>>(7)?,
+                r.get::<_, String>(8)?,
             ))
         })
         .map_err(err)?;
 
     for row in rows {
-        let (id, number, status, created_at, subtotal_paise, tax_paise, total_paise) = row.map_err(err)?;
+        let (id, number, status, created_at, subtotal_paise, tax_paise, total_paise, customer_id, snapshot_json) =
+            row.map_err(err)?;
         bill_ids.push(id);
         bills.push(ReportBillData {
             id,
@@ -1395,6 +1403,8 @@ pub fn get_bills_report_data(
             subtotal_paise,
             tax_paise,
             total_paise,
+            customer_id,
+            snapshot_json,
             lines: Vec::new(),
             payments: Vec::new(),
         });
@@ -1406,7 +1416,7 @@ pub fn get_bills_report_data(
 
     let id_list = bill_ids.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",");
     let lines_query = format!(
-        "SELECT bill_id, item_id, name_snapshot, qty_milli, total_paise, tax_paise
+        "SELECT bill_id, item_id, name_snapshot, qty_milli, total_paise, tax_paise, hsn_code
          FROM bill_lines
          WHERE bill_id IN ({})
          ORDER BY bill_id, line_no",
@@ -1422,7 +1432,8 @@ pub fn get_bills_report_data(
             let qty_milli: i64 = r.get(3)?;
             let total_paise: i64 = r.get(4)?;
             let tax_paise: i64 = r.get(5)?;
-            Ok((bill_id, ReportBillLine { item_id, name_snapshot, qty_milli, total_paise, tax_paise }))
+            let hsn_code: String = r.get(6)?;
+            Ok((bill_id, ReportBillLine { item_id, name_snapshot, qty_milli, total_paise, tax_paise, hsn_code }))
         })
         .map_err(err)?;
     for r in line_rows {
@@ -1525,11 +1536,11 @@ pub fn create_bill(conn: &mut Connection, p: &NewBillPayload) -> RepoResult<Crea
     // 2. Insert the bill.
     tx.execute(
         "INSERT INTO bills (number, fy, status, customer_id, subtotal_paise, tax_paise, total_paise, created_at,
-                            discount_paise, round_off_paise, notes)
-         VALUES (?1, ?2, 'active', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                            discount_paise, round_off_paise, notes, snapshot_json)
+         VALUES (?1, ?2, 'active', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         rusqlite::params![
             number, p.fy, p.customer_id, p.subtotal_paise, p.tax_paise, p.total_paise, p.created_at,
-            p.discount_paise, p.round_off_paise, p.notes
+            p.discount_paise, p.round_off_paise, p.notes, p.snapshot_json
         ],
     )
     .map_err(err)?;
@@ -1832,6 +1843,26 @@ pub fn create_credit_note(conn: &mut Connection, p: &NewCreditNotePayload) -> Re
             return Err(format!(
                 "cannot return more than was sold for item {item_id} (sold {sold}, already returned {returned}, requested {qty})"
             ));
+        }
+        let billed: i64 = tx
+            .query_row(
+                "SELECT COALESCE(SUM(total_paise), 0) FROM bill_lines WHERE bill_id = ?1 AND item_id = ?2",
+                rusqlite::params![p.bill_id, item_id],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        let refunded: i64 = tx
+            .query_row(
+                "SELECT COALESCE(SUM(l.total_paise), 0) FROM credit_note_lines l
+                 JOIN credit_notes c ON c.id = l.credit_note_id
+                 WHERE c.bill_id = ?1 AND l.item_id = ?2",
+                rusqlite::params![p.bill_id, item_id],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        let asked: i64 = p.lines.iter().filter(|l| l.item_id == Some(*item_id)).map(|l| l.total_paise).sum();
+        if refunded + asked > billed {
+            return Err(format!("cannot refund more than was charged for item {item_id}"));
         }
     }
 
@@ -3290,6 +3321,7 @@ mod tests {
             discount_paise: 0,
             round_off_paise: 0,
             notes: String::new(),
+            snapshot_json: String::new(),
             loyalty_earned: 0,
             loyalty_redeemed: 0,
             created_at: "2026-11-04T10:00:00Z".to_string(),
@@ -3783,10 +3815,14 @@ mod tests {
                 unit_price_paise: 1000,
                 tax_rate_bp: 0,
                 tax_paise: 0,
-                total_paise: 1000,
+                // Half of the 1000 billed for every 1000 milli-units.
+                total_paise: qty / 2,
                 hsn_code: String::new(),
             }],
         };
+        let mut greedy = cn(500);
+        greedy.lines[0].total_paise = 1001;
+        assert!(create_credit_note(&mut conn, &greedy).is_err());
         create_credit_note(&mut conn, &cn(1500)).unwrap();
         assert!(create_credit_note(&mut conn, &cn(1000)).is_err());
         assert!(create_credit_note(&mut conn, &cn(0)).is_err());

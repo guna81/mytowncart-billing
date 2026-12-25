@@ -3,6 +3,11 @@
 export const SHOP_LOGO_KEY = "shop.logo";
 export const MAX_LOGO_BYTES = 2 * 1024 * 1024; // 2MB
 
+export const SHOP_SIGNATURE_KEY = "shop.signature";
+export const SHOP_SEAL_KEY = "shop.seal";
+/** Signature and seal are usually phone photos; they are downscaled before saving. */
+export const MAX_SIGN_IMAGE_BYTES = 10 * 1024 * 1024;
+
 const ALLOWED_MIME_TYPES = new Set([
   "image/png",
   "image/jpeg",
@@ -22,8 +27,11 @@ export interface ProcessLogoResult {
  * Scales large raster images down to a maximum bounding box of 512x512
  * to ensure fast rendering and low storage footprint.
  */
-export async function processLogoFile(file: File): Promise<ProcessLogoResult> {
-  if (file.size > MAX_LOGO_BYTES) {
+export async function processLogoFile(
+  file: File,
+  maxBytes: number = MAX_LOGO_BYTES,
+): Promise<ProcessLogoResult> {
+  if (file.size > maxBytes) {
     return { ok: false, error: "too_large" };
   }
 

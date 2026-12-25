@@ -69,6 +69,8 @@ export interface NewBillPayload {
   discountPaise?: number;
   roundOffPaise?: number;
   notes?: string;
+  /** JSON `BillSnapshot`, saved with the bill so reprints never change. */
+  snapshotJson?: string;
   /** Loyalty points earned / redeemed by this sale; applied in the same transaction as the bill. */
   loyaltyEarned?: number;
   loyaltyRedeemed?: number;

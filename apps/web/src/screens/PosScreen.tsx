@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import {
+  BUYER_DETAILS_REQUIRED_PAISE,
   computeBill,
   computeChangePaise,
   computeLoyaltyPointsEarned,
@@ -18,18 +19,22 @@ import {
   financialYearFor,
   formatPaise,
   formatQty,
+  GST_STATES,
   isBatchExpired,
   isBatchNearExpiry,
   isoDateOf,
+  isValidUpiId,
   localIsoTimestamp,
   parsePaise,
   parseQty,
   PAYMENT_MODES,
+  stateCodeOfGstin,
   validateBill,
   type BillLineInput,
+  type BillSnapshot,
   type PaymentMode,
 } from "@mytowncart-billing/core";
-import type { HeldBill, Item } from "@mytowncart-billing/storage";
+import type { Customer, HeldBill, Item } from "@mytowncart-billing/storage";
 import { CustomerDialog } from "../components/CustomerDialog";
 import { UpiQrCode } from "../components/UpiQrCode";
 import { EmptyState } from "../components/ui";
@@ -38,8 +43,17 @@ import { triggerImmediateSync } from "../lib/autoSync";
 import { getRepository } from "../lib/repository";
 import { useAppStore } from "../store/appStore";
 import { confirmAction } from "../lib/shell";
+import { draftBill } from "../print/draft";
 
-type Line = BillLineInput & { key: string; batchNo?: string; expiryDate?: string };
+type Line = BillLineInput & {
+  key: string;
+  batchNo?: string;
+  expiryDate?: string;
+  /** Printed with the bill; taken from the item when it is added. */
+  mrpPaise?: number;
+  serial?: string;
+  attributes?: Record<string, string>;
+};
 
 let lineSeq = 1;
 
@@ -50,6 +64,14 @@ export function PosScreen() {
   const profile = useAppStore((s) => s.profile);
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
   const requestPrint = useAppStore((s) => s.requestPrint);
+  const settings = useAppStore((s) => s.docSettings);
+  const currentUser = useAppStore((s) => s.currentUser);
+  const composition = settings.gstScheme === "composition";
+  // Composition dealers and unregistered shops may not collect GST.
+  const collectsTax = Boolean(profile?.gstEnabled) && !composition;
+  const asksSerial = settings.docs.receipt.toggles.serial || settings.docs.invoice.toggles.serial;
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
+  const [placeOfSupply, setPlaceOfSupply] = useState("");
   const [held, setHeld] = useState<HeldBill[]>([]);
   const [heldItem, setHeldItem] = useState<HeldBill | null>(null);
   const [heldError, setHeldError] = useState<string | null>(null);
@@ -74,7 +96,7 @@ export function PosScreen() {
   const [customerId, setCustomerId] = useState<number | null>(null);
   const [customerLoyaltyBalance, setCustomerLoyaltyBalance] = useState(0);
   const [redeemedPoints, setRedeemedPoints] = useState(0);
-  const [customers, setCustomers] = useState<{ id: number; name: string; phone?: string }[]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
   const [showAddCustomer, setShowAddCustomer] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -90,7 +112,7 @@ export function PosScreen() {
   const refreshCustomers = useCallback(async () => {
     try {
       const rows = await getRepository().listCustomers();
-      setCustomers(rows.map((c) => ({ id: c.id, name: c.name, phone: c.phone })));
+      setCustomers(rows);
       return rows;
     } catch (err: unknown) {
       setNotice({ kind: "error", text: errMsg(err) });
@@ -180,7 +202,7 @@ export function PosScreen() {
   const loyaltyDiscountPaise = loyaltyRedemption.discountPaise;
   const billDiscountPaise = manualDiscountPaise + loyaltyDiscountPaise;
 
-  const bill = computeBill(lines, {
+  const bill = computeBill(collectsTax ? lines : lines.map((l) => ({ ...l, taxRateBp: 0 })), {
     pricesIncludeTax: profile?.pricesIncludeTax ?? true,
     billDiscountPaise,
     roundOff: roundOffEnabled,
@@ -207,6 +229,44 @@ export function PosScreen() {
   };
 
   const payments = getComputedPayments();
+  const customer = customers.find((c) => c.id === customerId) ?? null;
+  const shopState = stateCodeOfGstin(profile?.gstin);
+  const supplyState = placeOfSupply || stateCodeOfGstin(customer?.gstin) || shopState;
+  const needsBuyerDetails =
+    collectsTax && !customer?.gstin && !customer?.address && bill.subtotalPaise >= BUYER_DETAILS_REQUIRED_PAISE;
+
+  const buildSnapshot = async (): Promise<BillSnapshot> => {
+    const credit = payments.some((p) => p.mode === "credit");
+    const owed = credit && customerId !== null
+      ? (await getRepository().getCustomerLedger(customerId)).outstandingBalancePaise
+      : 0;
+    return {
+      buyer: customer
+        ? { name: customer.name, phone: customer.phone, gstin: customer.gstin, address: customer.address }
+        : undefined,
+      placeOfSupply: collectsTax ? supplyState : undefined,
+      gstScheme: settings.gstScheme,
+      cashier: currentUser?.name,
+      tenderedPaise: mode === "cash" ? payments[0]?.amountPaise : undefined,
+      previousBalancePaise: Math.max(0, owed),
+      fields: settings.billFields
+        .map((label) => ({ label, value: (fieldValues[label] ?? "").trim() }))
+        .filter((f) => f.value),
+      lines: lines.map((l) => ({
+        unit: l.unitKind === "weight" ? "kg" : l.unitKind === "volume" ? "L" : "pcs",
+        mrpPaise: l.mrpPaise,
+        batchNo: l.batchNo,
+        expiryDate: l.expiryDate,
+        serial: l.serial?.trim() || undefined,
+        attributes: l.attributes,
+      })),
+    };
+  };
+
+  const printProforma = async () => {
+    if (lines.length === 0) return;
+    requestPrint({ draft: draftBill(bill, await buildSnapshot(), customerId), variant: "proforma" });
+  };
   const change = mode === "cash" ? computeChangePaise(bill, payments) : 0;
 
   const addItem = async (item: Item, qtyMilli = 1000): Promise<boolean> => {
@@ -263,6 +323,8 @@ export function PosScreen() {
           unitKind: item.unitKind,
           hsnCode: item.hsnCode || undefined,
           discountPaise: 0,
+          mrpPaise: item.mrpPaise,
+          attributes: item.customAttributes,
           batchNo,
           expiryDate,
         },
@@ -361,6 +423,8 @@ export function PosScreen() {
     setCustomerId(null);
     setRedeemedPoints(0);
     setCustomerLoyaltyBalance(0);
+    setFieldValues({});
+    setPlaceOfSupply("");
     if (!keepNotice) setNotice(null);
     setHeldItem(null);
     setHeldError(null);
@@ -414,6 +478,7 @@ export function PosScreen() {
           : 0,
         loyaltyRedeemed: customerId ? redeemedPoints : 0,
         createdAt: localIsoTimestamp(now),
+        snapshotJson: JSON.stringify(await buildSnapshot()),
         lines: bill.lines.map((l) => ({
           itemId: l.itemId,
           nameSnapshot: l.name,
@@ -488,6 +553,8 @@ export function PosScreen() {
           unitKind: item.unitKind,
           hsnCode: item.hsnCode || undefined,
           discountPaise: 0,
+          mrpPaise: item.mrpPaise,
+          attributes: item.customAttributes,
         });
       }
       if (restored.length === 0) {
@@ -665,6 +732,18 @@ export function PosScreen() {
                       </div>
                       {l.hsnCode ? (
                         <div className="text-xs text-gray-600 font-mono">HSN: {l.hsnCode}</div>
+                      ) : null}
+                      {asksSerial ? (
+                        <input
+                          className="mt-1 w-44 rounded border border-gray-300 px-2 py-0.5 text-[11px]"
+                          placeholder={t("doc.serial")}
+                          aria-label={`${t("doc.serial")} ${l.name}`}
+                          data-testid={`pos-serial-${line.itemId}`}
+                          value={line.serial ?? ""}
+                          onChange={(e) =>
+                            setLines((current) => current.map((x) => (x.key === line.key ? { ...x, serial: e.target.value } : x)))
+                          }
+                        />
                       ) : null}
                       {line.batchNo && (
                         <div className="text-[11px] text-gray-500 font-mono">
@@ -847,6 +926,50 @@ export function PosScreen() {
 
             <div className="border-t border-gray-200" />
 
+            {settings.billFields.some((f) => f.trim()) || (collectsTax && shopState) || needsBuyerDetails ? (
+              <div className="space-y-1.5 text-xs">
+                {settings.billFields.filter((f) => f.trim()).map((label) => (
+                  <label key={label} className="flex items-center justify-between gap-2">
+                    <span className="text-gray-700">{label}</span>
+                    <input
+                      className="w-36 rounded border border-gray-300 px-2 py-0.5"
+                      value={fieldValues[label] ?? ""}
+                      onChange={(e) => setFieldValues((v) => ({ ...v, [label]: e.target.value }))}
+                    />
+                  </label>
+                ))}
+                {collectsTax && shopState ? (
+                  <label className="flex items-center justify-between gap-2">
+                    <span className="text-gray-700">{t("doc.place_of_supply")}</span>
+                    <select
+                      className="w-36 rounded border border-gray-300 bg-white px-1 py-0.5"
+                      data-testid="pos-place-of-supply"
+                      value={supplyState}
+                      onChange={(e) => setPlaceOfSupply(e.target.value)}
+                    >
+                      {Object.entries(GST_STATES).map(([code, name]) => (
+                        <option key={code} value={code}>{name}</option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+                {needsBuyerDetails ? (
+                  <p className="rounded bg-amber-50 p-2 text-amber-800" data-testid="pos-buyer-required">{t("doc.buyer_required")}</p>
+                ) : null}
+              </div>
+            ) : null}
+
+            {lines.length > 0 ? (
+              <button
+                type="button"
+                data-testid="pos-proforma"
+                className="w-full rounded-md border border-gray-300 bg-white px-2 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50"
+                onClick={() => void printProforma()}
+              >
+                {t("doc.print_proforma")}
+              </button>
+            ) : null}
+
             {/* Section 2: Payment Mode & Tenders */}
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-gray-700 mb-1">
@@ -937,12 +1060,16 @@ export function PosScreen() {
 
               {mode === "upi" ? (
                 <div className="mt-2.5 rounded-xl border border-blue-200 bg-blue-50/50 p-2.5 flex flex-col items-center">
-                  <UpiQrCode
-                    vpa={profile?.phone ? `${profile.phone.replace(/[^0-9]/g, "")}@upi` : "store@upi"}
-                    payeeName={profile?.name || "Store"}
-                    amountPaise={bill.totalPaise}
-                    size={130}
-                  />
+                  {isValidUpiId(settings.upiId) ? (
+                    <UpiQrCode
+                      vpa={settings.upiId.trim()}
+                      payeeName={profile?.name || "Store"}
+                      amountPaise={bill.totalPaise}
+                      size={130}
+                    />
+                  ) : (
+                    <p className="text-xs text-gray-700" data-testid="pos-upi-missing">{t("doc.upi_missing")}</p>
+                  )}
                 </div>
               ) : null}
 

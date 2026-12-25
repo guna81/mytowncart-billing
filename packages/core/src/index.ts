@@ -31,3 +31,4 @@ export * from "./batch";
 export * from "./loyalty";
 export * from "./dayEnd";
 export * from "./gstr1";
+export * from "./documents";

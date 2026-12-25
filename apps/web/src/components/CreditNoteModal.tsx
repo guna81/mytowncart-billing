@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useState } from "react";
-import { computeCreditNote, formatQty } from "@mytowncart-billing/core";
-import type { BillDetail } from "@mytowncart-billing/storage";
+import { useEffect, useState } from "react";
+import { creditLinesFromBill, formatQty } from "@mytowncart-billing/core";
+import type { BillDetail, CreditNote } from "@mytowncart-billing/storage";
 import { t } from "../i18n";
 import { getRepository } from "../lib/repository";
-import { useAppStore } from "../store/appStore";
 import { Button, Modal, Money } from "./ui";
 
 interface Props {
@@ -15,13 +14,19 @@ interface Props {
 }
 
 export function CreditNoteModal({ bill, isOpen, onClose, onSuccess }: Props) {
-  const profile = useAppStore((s) => s.profile);
   const [returnQtys, setReturnQtys] = useState<Record<number, number>>({});
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const pricesIncludeTax = profile?.pricesIncludeTax ?? true;
+  const [earlier, setEarlier] = useState<CreditNote["lines"]>([]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    void getRepository()
+      .listCreditNotes(bill.id)
+      .then((notes) => setEarlier(notes.flatMap((n) => n.lines)));
+  }, [isOpen, bill.id]);
 
   const handleQtyChange = (lineId: number, maxMilli: number, qtyMilli: number) => {
     const clamped = Math.max(0, Math.min(maxMilli, qtyMilli));
@@ -31,25 +36,11 @@ export function CreditNoteModal({ bill, isOpen, onClose, onSuccess }: Props) {
     }));
   };
 
-  const linesToReturn = bill.lines
-    .filter((l) => (returnQtys[l.id] ?? 0) > 0)
-    .map((l) => ({
-      itemId: l.itemId ?? 0,
-      name: l.nameSnapshot,
-      qtyMilli: returnQtys[l.id]!,
-      unitPricePaise: l.unitPricePaise,
-      taxRateBp: l.taxRateBp,
-      hsnCode: l.hsnCode,
-    }));
-
-  let computed;
-  try {
-    if (linesToReturn.length > 0 && reason.trim()) {
-      computed = computeCreditNote(bill.id, reason.trim(), linesToReturn, { pricesIncludeTax });
-    }
-  } catch {
-    computed = undefined;
-  }
+  const linesToReturn = creditLinesFromBill(bill.lines, earlier, returnQtys);
+  const computed =
+    linesToReturn.length > 0 && reason.trim()
+      ? { totalPaise: linesToReturn.reduce((sum, l) => sum + l.totalPaise, 0) }
+      : undefined;
 
   const handleSubmit = async () => {
     if (linesToReturn.length === 0) {
@@ -64,22 +55,11 @@ export function CreditNoteModal({ bill, isOpen, onClose, onSuccess }: Props) {
     try {
       setSubmitting(true);
       setError(null);
-      const computedNote = computeCreditNote(bill.id, reason.trim(), linesToReturn, { pricesIncludeTax });
-
       const res = await getRepository().createCreditNote({
         billId: bill.id,
         reason: reason.trim(),
         createdAt: new Date().toISOString(),
-        lines: computedNote.lines.map((l) => ({
-          itemId: l.itemId,
-          nameSnapshot: l.name,
-          qtyMilli: l.qtyMilli,
-          unitPricePaise: l.unitPricePaise,
-          taxRateBp: l.taxRateBp,
-          taxPaise: l.taxPaise,
-          totalPaise: l.totalPaise,
-          hsnCode: l.hsnCode,
-        })),
+        lines: linesToReturn,
       });
 
       onSuccess(res.creditNoteId, res.number);

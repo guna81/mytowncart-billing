@@ -2,6 +2,7 @@
 import { serializeCsv } from "./csv";
 import { formatPaise } from "./money";
 import { formatQty } from "./quantity";
+import { parseBillSnapshot, stateCodeOfGstin } from "./documents";
 import type { ReportBill } from "./reports";
 
 /**
@@ -78,15 +79,17 @@ export function generateGstr1Dataset(
   shopStateCode = "33",
 ): Gstr1Dataset {
   const b2bRows: Gstr1B2bRow[] = [];
-  const b2csRateMap = new Map<number, { taxablePaise: number; totalPaise: number }>();
+  const b2csRateMap = new Map<string, { rate: number; pos: string; taxablePaise: number }>();
   const hsnMap = new Map<
     string,
     {
+      hsn: string;
       description: string;
       uqc: string;
       qtyMilli: number;
       taxablePaise: number;
       taxPaise: number;
+      igstPaise: number;
       totalPaise: number;
     }
   >();
@@ -95,14 +98,20 @@ export function generateGstr1Dataset(
     if (bill.status !== "active") continue;
 
     // Check if customer is GST registered
-    const customer = (bill as { customerId?: number }).customerId ? customersMap.get((bill as { customerId?: number }).customerId!) : undefined;
+    const customer = bill.customerId ? customersMap.get(bill.customerId) : undefined;
     const isB2b = Boolean(customer && customer.gstin && customer.gstin.trim().length === 15);
 
     const invoiceDate = bill.createdAt.slice(0, 10);
-    const posState = isB2b && customer?.stateCode ? customer.stateCode : shopStateCode;
+    const snapshot = parseBillSnapshot(bill.snapshotJson);
+    // What was chosen at billing wins over the customer record as it is now.
+    const posState =
+      snapshot.placeOfSupply ||
+      (isB2b ? customer?.stateCode || stateCodeOfGstin(customer?.gstin) : "") ||
+      shopStateCode;
+    const interState = posState !== shopStateCode;
 
     // Aggregate lines
-    for (const line of bill.lines) {
+    for (const [index, line] of bill.lines.entries()) {
       const taxablePaise = line.totalPaise - line.taxPaise;
       const ratePct = taxablePaise > 0 ? Math.round((line.taxPaise / taxablePaise) * 100) : 0;
 
@@ -121,48 +130,55 @@ export function generateGstr1Dataset(
         });
       } else {
         // B2C Small (grouped by tax rate)
-        const current = b2csRateMap.get(ratePct) || { taxablePaise: 0, totalPaise: 0 };
+        const key = `${posState}|${ratePct}`;
+        const current = b2csRateMap.get(key) || { rate: ratePct, pos: posState, taxablePaise: 0 };
         current.taxablePaise += taxablePaise;
-        current.totalPaise += line.totalPaise;
-        b2csRateMap.set(ratePct, current);
+        b2csRateMap.set(key, current);
       }
 
       // HSN summary line
-      const hsn = (line as { hsnCode?: string }).hsnCode || "9999";
-      const hsnEntry = hsnMap.get(hsn) || {
+      const hsn = line.hsnCode || "9999";
+      const unit = snapshot.lines?.[index]?.unit;
+      const uqc = unit === "kg" ? "KGS" : unit === "L" ? "LTR" : "NOS";
+      // Quantities in different units cannot be added together.
+      const hsnKey = `${hsn}|${uqc}`;
+      const hsnEntry = hsnMap.get(hsnKey) || {
+        hsn,
         description: line.nameSnapshot,
-        uqc: "NOS",
+        uqc,
         qtyMilli: 0,
         taxablePaise: 0,
         taxPaise: 0,
+        igstPaise: 0,
         totalPaise: 0,
       };
       hsnEntry.qtyMilli += line.qtyMilli;
       hsnEntry.taxablePaise += taxablePaise;
-      hsnEntry.taxPaise += line.taxPaise;
+      if (interState) hsnEntry.igstPaise += line.taxPaise;
+      else hsnEntry.taxPaise += line.taxPaise;
       hsnEntry.totalPaise += line.totalPaise;
-      hsnMap.set(hsn, hsnEntry);
+      hsnMap.set(hsnKey, hsnEntry);
     }
   }
 
-  const b2csRows: Gstr1B2csRow[] = Array.from(b2csRateMap.entries()).map(([rate, val]) => ({
+  const b2csRows: Gstr1B2csRow[] = Array.from(b2csRateMap.values()).map((val) => ({
     type: "OE", // Other than E-commerce
-    placeOfSupply: shopStateCode,
-    ratePct: `${rate}%`,
+    placeOfSupply: val.pos,
+    ratePct: `${val.rate}%`,
     taxableValue: formatPaise(val.taxablePaise),
     cessAmount: "0.00",
   }));
 
-  const hsnRows: Gstr1HsnRow[] = Array.from(hsnMap.entries()).map(([hsn, val]) => {
+  const hsnRows: Gstr1HsnRow[] = Array.from(hsnMap.values()).map((val) => {
     const halfTax = Math.floor(val.taxPaise / 2);
     return {
-      hsnCode: hsn,
+      hsnCode: val.hsn,
       description: val.description,
       uqc: val.uqc,
       totalQty: formatQty(val.qtyMilli),
       totalValue: formatPaise(val.totalPaise),
       taxableValue: formatPaise(val.taxablePaise),
-      integratedTax: "0.00",
+      integratedTax: formatPaise(val.igstPaise),
       centralTax: formatPaise(halfTax),
       stateTax: formatPaise(val.taxPaise - halfTax),
       cess: "0.00",

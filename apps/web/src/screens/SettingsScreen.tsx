@@ -13,8 +13,10 @@ import { LanServerPanel } from "../components/LanServerPanel";
 import { UpdateAvailableButton } from "../components/UpdateAvailableButton";
 import { PageHeader } from "../components/ui";
 import { setLocale as setI18nLocale, t, type SupportedLocale } from "../i18n";
+import { DocumentsPanel } from "../components/DocumentsPanel";
 import { getRepository } from "../lib/repository";
-import { processLogoFile, SHOP_LOGO_KEY } from "../lib/shopLogo";
+import { processLogoFile, SHOP_LOGO_KEY, SHOP_SEAL_KEY, SHOP_SIGNATURE_KEY } from "../lib/shopLogo";
+import { SignImageField } from "../components/SignImageField";
 import { useAppStore } from "../store/appStore";
 
 const inputCls = "mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-2xs";
@@ -25,6 +27,9 @@ export function SettingsScreen() {
   const setProfile = useAppStore((s) => s.setProfile);
   const shopLogo = useAppStore((s) => s.shopLogo);
   const setShopLogo = useAppStore((s) => s.setShopLogo);
+  const shopSignature = useAppStore((s) => s.shopSignature);
+  const shopSeal = useAppStore((s) => s.shopSeal);
+  const setSignImages = useAppStore((s) => s.setSignImages);
   const locale = useAppStore((s) => s.locale);
   const setAppLocale = useAppStore((s) => s.setAppLocale);
   const updateInfo = useAppStore((s) => s.updateInfo);
@@ -39,6 +44,8 @@ export function SettingsScreen() {
 
   const [form, setForm] = useState<Partial<ShopProfile>>({});
   const [logo, setLogo] = useState<string | null>(null);
+  const [signature, setSignature] = useState<string | null>(null);
+  const [seal, setSeal] = useState<string | null>(null);
   const [lowStock, setLowStock] = useState("0");
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +55,9 @@ export function SettingsScreen() {
     setForm(profile);
     setLowStock(formatQty(profile.lowStockThresholdMilli));
     setLogo(shopLogo);
-  }, [profile, shopLogo]);
+    setSignature(shopSignature);
+    setSeal(shopSeal);
+  }, [profile, shopLogo, shopSignature, shopSeal]);
 
   const set = <K extends keyof ShopProfile>(key: K, value: ShopProfile[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
@@ -101,8 +110,11 @@ export function SettingsScreen() {
       lowStockThresholdMilli: threshold,
     });
     await getRepository().setAppSetting(SHOP_LOGO_KEY, logo);
+    await getRepository().setAppSetting(SHOP_SIGNATURE_KEY, signature);
+    await getRepository().setAppSetting(SHOP_SEAL_KEY, seal);
     setProfile(await getRepository().getShopProfile());
     setShopLogo(logo);
+    setSignImages(signature, seal);
     setSaved(true);
   };
 
@@ -170,6 +182,26 @@ export function SettingsScreen() {
                 ) : null}
               </div>
             </div>
+          </div>
+
+          <div className="mb-5 border-b border-gray-100 pb-5">
+            <div className="flex flex-col gap-4 sm:flex-row sm:gap-8">
+              <SignImageField
+                label={t("settings.signature")}
+                testId="settings-signature"
+                value={signature}
+                onChange={setSignature}
+                onError={setError}
+              />
+              <SignImageField
+                label={t("settings.seal")}
+                testId="settings-seal"
+                value={seal}
+                onChange={setSeal}
+                onError={setError}
+              />
+            </div>
+            <p className="mt-2 text-xs text-gray-600">{t("settings.sign_hint")}</p>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -365,6 +397,8 @@ export function SettingsScreen() {
           </button>
         </div>
       </form>
+
+      <DocumentsPanel />
     </div>
   );
 }

@@ -11,7 +11,8 @@ import { startDesktopAutoBackupScheduler } from "./lib/autoBackup";
 import { restoreCatalogConnection } from "./lib/connection";
 import { useAutoSync } from "./lib/autoSync";
 import { DIAGNOSTICS_KEY, setDiagnosticsEnabled } from "./lib/diagnostics";
-import { SHOP_LOGO_KEY } from "./lib/shopLogo";
+import { DOCUMENT_SETTINGS_KEY, parseDocumentSettings } from "@mytowncart-billing/core";
+import { SHOP_LOGO_KEY, SHOP_SEAL_KEY, SHOP_SIGNATURE_KEY } from "./lib/shopLogo";
 import { getRepository, isLanServer } from "./lib/repository";
 import { refreshLoginState } from "./lib/roles";
 import { PinLockModal } from "./components/PinLockModal";
@@ -44,6 +45,8 @@ export function App() {
   const locale = useAppStore((s) => s.locale);
   const setProfile = useAppStore((s) => s.setProfile);
   const setShopLogo = useAppStore((s) => s.setShopLogo);
+  const setSignImages = useAppStore((s) => s.setSignImages);
+  const setDocSettings = useAppStore((s) => s.setDocSettings);
   const setBooted = useAppStore((s) => s.setBooted);
   const runUpdateCheck = useAppStore((s) => s.runUpdateCheck);
 
@@ -82,16 +85,21 @@ export function App() {
     void (async () => {
       try {
         const repo = getRepository();
-        const [p, diag, logo] = await Promise.all([
+        const [p, diag, logo, savedDocs, signature, seal] = await Promise.all([
           repo.getShopProfile(),
           repo.getAppSetting(DIAGNOSTICS_KEY),
           repo.getAppSetting(SHOP_LOGO_KEY),
+          repo.getAppSetting(DOCUMENT_SETTINGS_KEY),
+          repo.getAppSetting(SHOP_SIGNATURE_KEY),
+          repo.getAppSetting(SHOP_SEAL_KEY),
         ]);
         if (cancelled) return;
         await restoreCatalogConnection().catch((err) => console.warn("Could not load MyTownCart connection", err));
         if (cancelled) return;
         setProfile(p);
         setShopLogo(logo);
+        setSignImages(signature, seal);
+        setDocSettings(parseDocumentSettings(savedDocs));
         // Pilot diagnostics stay off unless the seller opted in (B4).
         setDiagnosticsEnabled(diag === "1");
         setBooted(true);
@@ -108,7 +116,7 @@ export function App() {
       cancelled = true;
       stopAutoBackup?.();
     };
-  }, [loginChecked, needsLogin, bootAttempt, setProfile, setShopLogo, setBooted, runUpdateCheck]);
+  }, [loginChecked, needsLogin, bootAttempt, setProfile, setShopLogo, setSignImages, setDocSettings, setBooted, runUpdateCheck]);
 
   if (needsLogin) {
     return (

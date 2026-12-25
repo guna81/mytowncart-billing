@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { roundDiv } from "./money";
 import { computeLineAmounts, type LineAmounts } from "./tax";
 
 export interface CreditNoteLineInput {
@@ -78,4 +79,50 @@ export function computeCreditNote(
     taxPaise: tax,
     totalPaise: total,
   };
+}
+
+export interface BilledLine {
+  id: number;
+  itemId: number | null;
+  nameSnapshot: string;
+  qtyMilli: number;
+  unitPricePaise: number;
+  taxRateBp: number;
+  taxPaise: number;
+  totalPaise: number;
+  hsnCode: string;
+}
+
+/**
+ * Credit note lines at what the customer was actually charged, discounts
+ * included. Splitting a line across several returns always adds back to its
+ * billed amount. Credit note lines only remember the item, so earlier returns
+ * are taken off that item's bill lines in order.
+ */
+export function creditLinesFromBill(
+  billLines: readonly BilledLine[],
+  earlierReturns: readonly { itemId: number | null; qtyMilli: number }[],
+  returnQtyByLineId: Readonly<Record<number, number>>,
+) {
+  const earlier = new Map<number | null, number>();
+  for (const r of earlierReturns) earlier.set(r.itemId, (earlier.get(r.itemId) ?? 0) + r.qtyMilli);
+
+  return billLines.flatMap((line) => {
+    const done = Math.min(line.qtyMilli, earlier.get(line.itemId) ?? 0);
+    earlier.set(line.itemId, (earlier.get(line.itemId) ?? 0) - done);
+    const qty = Math.min(returnQtyByLineId[line.id] ?? 0, line.qtyMilli - done);
+    if (qty <= 0) return [];
+    const share = (amount: number) =>
+      roundDiv(amount * (done + qty), line.qtyMilli) - roundDiv(amount * done, line.qtyMilli);
+    return [{
+      itemId: line.itemId ?? 0,
+      nameSnapshot: line.nameSnapshot,
+      qtyMilli: qty,
+      unitPricePaise: line.unitPricePaise,
+      taxRateBp: line.taxRateBp,
+      taxPaise: share(line.taxPaise),
+      totalPaise: share(line.totalPaise),
+      hsnCode: line.hsnCode,
+    }];
+  });
 }

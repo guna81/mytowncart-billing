@@ -119,6 +119,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "marketplace_identity",
         sql: include_str!("../migrations/0019_marketplace_identity.sql"),
     },
+    Migration {
+        version: 20,
+        name: "bill_snapshot",
+        sql: include_str!("../migrations/0020_bill_snapshot.sql"),
+    },
 ];
 
 /// Version whose application also runs [`repair_missing_columns`].
