@@ -115,7 +115,8 @@ describe("ItemFormScreen save buttons", () => {
     await render(`/items/${itemId}/edit`);
     expect(q("item-linked-note")).not.toBeNull();
     expect(q<HTMLButtonElement>("item-save")!.disabled).toBe(false);
-    expect(q("item-save")!.textContent).toBe("Save in Billing");
+    expect(q("item-save")!.textContent).toBe("Save");
+    expect(q("item-save-both")!.textContent).toBe("Save & Publish");
     await type("item-price", "9.50");
     await saveInBilling();
     expect(q("items-list")).not.toBeNull();
