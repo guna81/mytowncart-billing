@@ -21,6 +21,15 @@ export interface ConnectSession {
   waitForApproval(): Promise<void>;
 }
 
+export interface MarketplaceSubscriptionStatus {
+  active: boolean;
+  expiresAt: string | null;
+  daysRemaining: number;
+  expiringSoon: boolean;
+  autoRenew: boolean;
+  planCode: string | null;
+}
+
 export interface MarketplaceProfile {
   sellerId: string;
   sellerName: string;
@@ -28,7 +37,15 @@ export interface MarketplaceProfile {
   sellerPhone?: string;
   sellerAddress?: string;
   sellerImageUrl?: string | null;
-  limits: { minPollIntervalSeconds: number; bulkMaxItems: number; imageMaxBytes: number };
+  subscription?: MarketplaceSubscriptionStatus;
+  limits: {
+    minPollIntervalSeconds: number;
+    bulkMaxItems: number;
+    imageMaxBytes: number;
+    backupRetention?: number;
+    backupDailyDays?: number;
+    backupMaxTotalBytes?: number;
+  };
   /** Server-enforced minimum app version; show "update required" if higher. */
   minBillingAppVersion: string;
 }
