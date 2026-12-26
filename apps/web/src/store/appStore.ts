@@ -32,6 +32,9 @@ interface AppState {
   /** Set once `me()` reports it; drives the honest "pending store approval" state. */
   sellerIsApproved: boolean | null;
   setSellerIsApproved(approved: boolean | null): void;
+  /** Set once `me()` reports subscription status; drives the sidebar plan pill. */
+  subscriptionActive: boolean | null;
+  setSubscriptionActive(active: boolean | null): void;
   setProfile(profile: ShopProfile | null): void;
   setShopLogo(shopLogo: string | null): void;
   setBooted(booted: boolean): void;
@@ -96,6 +99,8 @@ export const useAppStore = create<AppState>((set) => ({
   setSignImages: (shopSignature, shopSeal) => set({ shopSignature, shopSeal }),
   sellerIsApproved: null,
   setSellerIsApproved: (sellerIsApproved) => set({ sellerIsApproved }),
+  subscriptionActive: null,
+  setSubscriptionActive: (subscriptionActive) => set({ subscriptionActive }),
   setProfile: (profile) => set({ profile }),
   setShopLogo: (shopLogo) => set({ shopLogo }),
   setBooted: (booted) => set({ booted }),

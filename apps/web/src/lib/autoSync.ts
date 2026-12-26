@@ -194,6 +194,7 @@ export async function runAutoSync(
     if (current !== verifiedToken) {
       const profile = await connector.me();
       if (currentToken() !== current) return null;
+      useAppStore.getState().setSubscriptionActive(profile.subscription?.active ?? null);
       const owner = await repo.getAppSetting("catalog.seller");
       if (owner !== null && owner !== profile.sellerId) {
         throw new Error("This Billing catalog belongs to a different MyTownCart shop");

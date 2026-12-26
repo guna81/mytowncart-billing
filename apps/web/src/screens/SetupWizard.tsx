@@ -73,6 +73,7 @@ export function SetupWizard() {
         shopPhone = me.sellerPhone?.trim() ?? "";
         shopAddress = me.sellerAddress?.trim() ?? "";
         setSellerIsApproved(me.sellerIsApproved);
+        useAppStore.getState().setSubscriptionActive(me.subscription?.active ?? null);
       } catch {
         // Fall back to sellerName from OAuth token if /me/ is temporarily unreachable.
       }

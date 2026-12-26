@@ -194,6 +194,7 @@ export function Layout({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const profile = useAppStore((s) => s.profile);
   const shopLogo = useAppStore((s) => s.shopLogo);
+  const subscriptionActive = useAppStore((s) => s.subscriptionActive);
   const isLocked = useAppStore((s) => s.isLocked);
   const setIsLocked = useAppStore((s) => s.setIsLocked);
   const currentUser = useAppStore((s) => s.currentUser);
@@ -339,9 +340,23 @@ export function Layout({ children }: { children: ReactNode }) {
                 <p className="font-bold text-sm text-gray-900 tracking-tight truncate group-hover:text-blue-600 transition-colors">
                   {profile?.name || "MyTownCart"}
                 </p>
-                <p className="text-[10px] uppercase font-semibold text-blue-600 tracking-wider truncate">
-                  Billing POS
-                </p>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <p className="text-[10px] uppercase font-semibold text-blue-600 tracking-wider truncate">
+                    Billing POS
+                  </p>
+                  {subscriptionActive !== null ? (
+                    <span
+                      data-testid="sidebar-plan-badge"
+                      className={
+                        subscriptionActive
+                          ? "shrink-0 rounded-full bg-emerald-600 px-1.5 py-0.25 text-[9px] font-bold uppercase tracking-wide text-white"
+                          : "shrink-0 rounded-full bg-gray-100 px-1.5 py-0.25 text-[9px] font-semibold uppercase tracking-wide text-gray-600"
+                      }
+                    >
+                      {subscriptionActive ? "Plus" : "Free"}
+                    </span>
+                  ) : null}
+                </div>
               </div>
             </NavLink>
             <button
