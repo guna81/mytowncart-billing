@@ -103,6 +103,7 @@ function rowToItem(r: Row): Item {
     categoryId: optNum(r.category_id),
     categoryName: r.category_name === null || r.category_name === undefined ? null : str(r.category_name),
     unitKind: isUnitKind(str(r.unit_kind)) ? (str(r.unit_kind) as UnitKind) : "count",
+    unitLabel: str(r.unit_label ?? ""),
     pricePaise: num(r.price_paise),
     mrpPaise: num(r.mrp_paise),
     taxRateBp: num(r.tax_rate_bp),
@@ -152,7 +153,7 @@ function rowToBillSummary(r: Row): BillSummary {
 }
 
 const ITEM_SELECT =
-  "SELECT i.id, i.name, i.barcode, i.category_id, c.name AS category_name, i.unit_kind, " +
+  "SELECT i.id, i.name, i.barcode, i.category_id, c.name AS category_name, i.unit_kind, i.unit_label, " +
   "i.price_paise, i.mrp_paise, i.tax_rate_bp, i.stock_milli, i.is_active, i.photo_path, " +
   "i.publish_state, i.marketplace_external_id, i.remote_product_id, i.remote_variant_id, i.content_hash, " +
   "i.photo_path, i.image_hash, i.image_uploaded_at, i.remote_hash, i.hsn_code, i.cost_price_paise, " +
@@ -177,6 +178,7 @@ function itemToPayload(input: ItemInput, now: string): Record<string, unknown> {
     barcode: input.barcode,
     categoryId: input.categoryId,
     unitKind: input.unitKind,
+    unitLabel: input.unitLabel?.trim() ?? "",
     pricePaise: input.pricePaise,
     mrpPaise: input.mrpPaise,
     taxRateBp: input.taxRateBp,

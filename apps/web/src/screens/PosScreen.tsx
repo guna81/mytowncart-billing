@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "re
 
 import {
   BUYER_DETAILS_REQUIRED_PAISE,
+  COMMON_UNITS,
   computeBill,
   computeChangePaise,
   computeLoyaltyPointsEarned,
@@ -19,6 +20,7 @@ import {
   financialYearFor,
   formatPaise,
   formatQty,
+  fyShortLabel,
   GST_STATES,
   isBatchExpired,
   isBatchNearExpiry,
@@ -28,10 +30,13 @@ import {
   parsePaise,
   parseQty,
   PAYMENT_MODES,
+  resolveUnitLabel,
   stateCodeOfGstin,
   validateBill,
   type BillLineInput,
   type BillSnapshot,
+  type DispatchDetails,
+  type PartyDetails,
   type PaymentMode,
 } from "@mytowncart-billing/core";
 import type { Customer, HeldBill, Item } from "@mytowncart-billing/storage";
@@ -51,9 +56,25 @@ type Line = BillLineInput & {
   expiryDate?: string;
   /** Printed with the bill; taken from the item when it is added. */
   mrpPaise?: number;
+  unit?: string;
   serial?: string;
+  note?: string;
   attributes?: Record<string, string>;
 };
+
+const EMPTY_CONSIGNEE: PartyDetails = { name: "", phone: "", address: "", gstin: "" };
+const EMPTY_DISPATCH: DispatchDetails = {};
+const DISPATCH_KEYS = [
+  "deliveryNote",
+  "paymentTerms",
+  "referenceNo",
+  "otherReferences",
+  "dispatchDocNo",
+  "deliveryNoteDate",
+  "dispatchedThrough",
+  "destination",
+  "termsOfDelivery",
+] as const;
 
 let lineSeq = 1;
 
@@ -70,8 +91,25 @@ export function PosScreen() {
   // Composition dealers and unregistered shops may not collect GST.
   const collectsTax = Boolean(profile?.gstEnabled) && !composition;
   const asksSerial = settings.docs.receipt.toggles.serial || settings.docs.invoice.toggles.serial;
+  const asksLineNote =
+    settings.docs.receipt.toggles.lineNote ||
+    settings.docs.invoice.toggles.lineNote ||
+    settings.docs.proforma.toggles.lineNote ||
+    settings.docs.challan.toggles.lineNote;
+  const asksConsignee =
+    settings.docs.invoice.toggles.consignee ||
+    settings.docs.proforma.toggles.consignee ||
+    settings.docs.challan.toggles.consignee;
+  const asksDispatch =
+    settings.docs.invoice.toggles.dispatchDetails ||
+    settings.docs.proforma.toggles.dispatchDetails ||
+    settings.docs.challan.toggles.dispatchDetails;
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
   const [placeOfSupply, setPlaceOfSupply] = useState("");
+  const [invoiceDate, setInvoiceDate] = useState("");
+  const [consigneeSameAsBuyer, setConsigneeSameAsBuyer] = useState(true);
+  const [consignee, setConsignee] = useState<PartyDetails>(EMPTY_CONSIGNEE);
+  const [dispatch, setDispatch] = useState<DispatchDetails>(EMPTY_DISPATCH);
   const [held, setHeld] = useState<HeldBill[]>([]);
   const [heldItem, setHeldItem] = useState<HeldBill | null>(null);
   const [heldError, setHeldError] = useState<string | null>(null);
@@ -240,10 +278,33 @@ export function PosScreen() {
     const owed = credit && customerId !== null
       ? (await getRepository().getCustomerLedger(customerId)).outstandingBalancePaise
       : 0;
+    const resolvedConsignee: PartyDetails | undefined = asksConsignee
+      ? consigneeSameAsBuyer
+        ? customer
+          ? { name: customer.name, phone: customer.phone, gstin: customer.gstin, address: customer.address }
+          : undefined
+        : consignee.name.trim()
+          ? {
+              name: consignee.name.trim(),
+              phone: consignee.phone?.trim() || undefined,
+              address: consignee.address?.trim() || undefined,
+              gstin: consignee.gstin?.trim() || undefined,
+            }
+          : undefined
+      : undefined;
+    const cleanedDispatch: DispatchDetails = {};
+    if (asksDispatch) {
+      for (const k of DISPATCH_KEYS) {
+        const v = dispatch[k]?.trim();
+        if (v) cleanedDispatch[k] = v;
+      }
+    }
     return {
       buyer: customer
         ? { name: customer.name, phone: customer.phone, gstin: customer.gstin, address: customer.address }
         : undefined,
+      consignee: resolvedConsignee,
+      dispatch: Object.keys(cleanedDispatch).length > 0 ? cleanedDispatch : undefined,
       placeOfSupply: collectsTax ? supplyState : undefined,
       gstScheme: settings.gstScheme,
       cashier: currentUser?.name,
@@ -253,11 +314,12 @@ export function PosScreen() {
         .map((label) => ({ label, value: (fieldValues[label] ?? "").trim() }))
         .filter((f) => f.value),
       lines: lines.map((l) => ({
-        unit: l.unitKind === "weight" ? "kg" : l.unitKind === "volume" ? "L" : "pcs",
+        unit: l.unit?.trim() || resolveUnitLabel(l.unitKind ?? "count"),
         mrpPaise: l.mrpPaise,
         batchNo: l.batchNo,
         expiryDate: l.expiryDate,
         serial: l.serial?.trim() || undefined,
+        note: l.note?.trim() || undefined,
         attributes: l.attributes,
       })),
     };
@@ -321,6 +383,7 @@ export function PosScreen() {
           unitPricePaise: item.pricePaise,
           taxRateBp: item.taxRateBp,
           unitKind: item.unitKind,
+          unit: resolveUnitLabel(item.unitKind, item.unitLabel),
           hsnCode: item.hsnCode || undefined,
           discountPaise: 0,
           mrpPaise: item.mrpPaise,
@@ -400,6 +463,20 @@ export function PosScreen() {
     );
   };
 
+  const setLinePrice = (key: string, text: string) => {
+    const parsed = parsePaise(text);
+    if (parsed === null || parsed < 0) return;
+    setLines((current) =>
+      current.map((l) => (l.key === key ? { ...l, unitPricePaise: parsed } : l)),
+    );
+  };
+
+  const setLineUnit = (key: string, unit: string) => {
+    setLines((current) =>
+      current.map((l) => (l.key === key ? { ...l, unit } : l)),
+    );
+  };
+
   const setLineDiscount = (key: string, text: string) => {
     const parsed = parsePaise(text);
     setLines((current) =>
@@ -425,6 +502,10 @@ export function PosScreen() {
     setCustomerLoyaltyBalance(0);
     setFieldValues({});
     setPlaceOfSupply("");
+    setInvoiceDate("");
+    setConsigneeSameAsBuyer(true);
+    setConsignee(EMPTY_CONSIGNEE);
+    setDispatch(EMPTY_DISPATCH);
     if (!keepNotice) setNotice(null);
     setHeldItem(null);
     setHeldError(null);
@@ -463,9 +544,17 @@ export function PosScreen() {
     setBusy(true);
     try {
       const now = new Date();
+      let billDate = now;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(invoiceDate)) {
+        const [y, m, d] = invoiceDate.split("-").map(Number);
+        billDate = new Date(y!, m! - 1, d!, now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds());
+      }
+      const fy = financialYearFor(isoDateOf(billDate));
+      const suffix = settings.invoiceFySuffix ? `/${fyShortLabel(fy)}` : "";
       const created = await getRepository().createBill({
-        fy: financialYearFor(isoDateOf(now)),
+        fy,
         prefix: profile?.invoicePrefix ?? "INV-",
+        suffix,
         customerId,
         subtotalPaise: bill.subtotalPaise,
         taxPaise: bill.taxPaise,
@@ -477,7 +566,7 @@ export function PosScreen() {
           ? computeLoyaltyPointsEarned(bill.totalPaise, DEFAULT_LOYALTY_CONFIG.earnRatePaise)
           : 0,
         loyaltyRedeemed: customerId ? redeemedPoints : 0,
-        createdAt: localIsoTimestamp(now),
+        createdAt: localIsoTimestamp(billDate),
         snapshotJson: JSON.stringify(await buildSnapshot()),
         lines: bill.lines.map((l) => ({
           itemId: l.itemId,
@@ -551,6 +640,7 @@ export function PosScreen() {
           unitPricePaise: item.pricePaise,
           taxRateBp: item.taxRateBp,
           unitKind: item.unitKind,
+          unit: resolveUnitLabel(item.unitKind, item.unitLabel),
           hsnCode: item.hsnCode || undefined,
           discountPaise: 0,
           mrpPaise: item.mrpPaise,
@@ -726,9 +816,14 @@ export function PosScreen() {
                     <td className="px-3 py-2">
                       <div className="font-medium text-gray-900 flex items-center gap-1.5">
                         <span>{l.name}</span>
-                        <span className="rounded bg-gray-100 px-1.5 py-0.5 text-[10px] font-semibold text-gray-500 uppercase">
-                          {line.unitKind === "weight" ? "kg" : line.unitKind === "volume" ? "L" : "pcs"}
-                        </span>
+                        <input
+                          list="pos-common-units"
+                          aria-label={`${t("doc.toggle.unit")} ${l.name}`}
+                          data-testid={`pos-unit-${line.itemId}`}
+                          className="w-14 rounded border border-gray-200 bg-gray-50 px-1 py-0.5 text-[10px] font-semibold text-gray-700 focus:border-blue-500 focus:bg-white focus:outline-none"
+                          value={line.unit ?? resolveUnitLabel(line.unitKind ?? "count")}
+                          onChange={(e) => setLineUnit(line.key, e.target.value)}
+                        />
                       </div>
                       {l.hsnCode ? (
                         <div className="text-xs text-gray-600 font-mono">HSN: {l.hsnCode}</div>
@@ -742,6 +837,19 @@ export function PosScreen() {
                           value={line.serial ?? ""}
                           onChange={(e) =>
                             setLines((current) => current.map((x) => (x.key === line.key ? { ...x, serial: e.target.value } : x)))
+                          }
+                        />
+                      ) : null}
+                      {asksLineNote ? (
+                        <textarea
+                          rows={1}
+                          className="mt-1 block w-56 rounded border border-gray-300 px-2 py-0.5 text-[11px]"
+                          placeholder={t("doc.line_note_ph")}
+                          aria-label={`${t("doc.toggle.lineNote")} ${l.name}`}
+                          data-testid={`pos-line-note-${line.itemId}`}
+                          value={line.note ?? ""}
+                          onChange={(e) =>
+                            setLines((current) => current.map((x) => (x.key === line.key ? { ...x, note: e.target.value } : x)))
                           }
                         />
                       ) : null}
@@ -784,7 +892,19 @@ export function PosScreen() {
                       </div>
                     </td>
                     <td className="px-3 py-2 text-right text-gray-700">
-                      {formatPaise(l.unitPricePaise)}
+                      <input
+                        key={`${line.key}-rate-${line.unitPricePaise}`}
+                        className="w-20 rounded border border-gray-300 px-2 py-1 text-right text-sm text-gray-900 focus:border-blue-500 focus:outline-none"
+                        aria-label={`${t("common.price")} ${l.name}`}
+                        data-testid={`pos-rate-${line.itemId}`}
+                        defaultValue={formatPaise(line.unitPricePaise)}
+                        onBlur={(e) => setLinePrice(line.key, e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            setLinePrice(line.key, (e.target as HTMLInputElement).value);
+                          }
+                        }}
+                      />
                     </td>
                     <td className="px-3 py-2 text-right">
                       <input
@@ -817,6 +937,9 @@ export function PosScreen() {
               })}
             </tbody>
           </table>
+          <datalist id="pos-common-units">
+            {COMMON_UNITS.map((u) => <option key={u} value={u} />)}
+          </datalist>
           </div>
         )}
 
@@ -926,37 +1049,108 @@ export function PosScreen() {
 
             <div className="border-t border-gray-200" />
 
-            {settings.billFields.some((f) => f.trim()) || (collectsTax && shopState) || needsBuyerDetails ? (
-              <div className="space-y-1.5 text-xs">
-                {settings.billFields.filter((f) => f.trim()).map((label) => (
-                  <label key={label} className="flex items-center justify-between gap-2">
-                    <span className="text-gray-700">{label}</span>
+            <div className="space-y-1.5 text-xs">
+              <label className="flex items-center justify-between gap-2">
+                <span className="text-gray-700">{t("pos.invoice_date")}</span>
+                <input
+                  type="date"
+                  className="w-36 rounded border border-gray-300 bg-white px-1.5 py-0.5 text-xs"
+                  data-testid="pos-invoice-date"
+                  value={invoiceDate || isoDateOf(new Date())}
+                  onChange={(e) => setInvoiceDate(e.target.value)}
+                />
+              </label>
+              {settings.billFields.filter((f) => f.trim()).map((label) => (
+                <label key={label} className="flex items-center justify-between gap-2">
+                  <span className="text-gray-700">{label}</span>
+                  <input
+                    className="w-36 rounded border border-gray-300 px-2 py-0.5"
+                    value={fieldValues[label] ?? ""}
+                    onChange={(e) => setFieldValues((v) => ({ ...v, [label]: e.target.value }))}
+                  />
+                </label>
+              ))}
+              {collectsTax && shopState ? (
+                <label className="flex items-center justify-between gap-2">
+                  <span className="text-gray-700">{t("doc.place_of_supply")}</span>
+                  <select
+                    className="w-36 rounded border border-gray-300 bg-white px-1 py-0.5"
+                    data-testid="pos-place-of-supply"
+                    value={supplyState}
+                    onChange={(e) => setPlaceOfSupply(e.target.value)}
+                  >
+                    {Object.entries(GST_STATES).map(([code, name]) => (
+                      <option key={code} value={code}>{name}</option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              {needsBuyerDetails ? (
+                <p className="rounded bg-amber-50 p-2 text-amber-800" data-testid="pos-buyer-required">{t("doc.buyer_required")}</p>
+              ) : null}
+            </div>
+
+            {asksConsignee ? (
+              <details className="rounded-lg border border-gray-200 p-2 text-xs" data-testid="pos-consignee">
+                <summary className="cursor-pointer font-semibold text-gray-700">{t("doc.consignee")}</summary>
+                <div className="mt-2 space-y-1.5">
+                  <label className="flex items-center gap-1.5 text-gray-700">
                     <input
-                      className="w-36 rounded border border-gray-300 px-2 py-0.5"
-                      value={fieldValues[label] ?? ""}
-                      onChange={(e) => setFieldValues((v) => ({ ...v, [label]: e.target.value }))}
+                      type="checkbox"
+                      checked={consigneeSameAsBuyer}
+                      onChange={(e) => setConsigneeSameAsBuyer(e.target.checked)}
                     />
+                    <span>{t("doc.consignee_same_as_buyer")}</span>
                   </label>
-                ))}
-                {collectsTax && shopState ? (
-                  <label className="flex items-center justify-between gap-2">
-                    <span className="text-gray-700">{t("doc.place_of_supply")}</span>
-                    <select
-                      className="w-36 rounded border border-gray-300 bg-white px-1 py-0.5"
-                      data-testid="pos-place-of-supply"
-                      value={supplyState}
-                      onChange={(e) => setPlaceOfSupply(e.target.value)}
-                    >
-                      {Object.entries(GST_STATES).map(([code, name]) => (
-                        <option key={code} value={code}>{name}</option>
-                      ))}
-                    </select>
-                  </label>
-                ) : null}
-                {needsBuyerDetails ? (
-                  <p className="rounded bg-amber-50 p-2 text-amber-800" data-testid="pos-buyer-required">{t("doc.buyer_required")}</p>
-                ) : null}
-              </div>
+                  {!consigneeSameAsBuyer ? (
+                    <div className="space-y-1.5">
+                      <input
+                        className="w-full rounded border border-gray-300 px-2 py-1"
+                        placeholder={t("common.name")}
+                        value={consignee.name}
+                        onChange={(e) => setConsignee((c) => ({ ...c, name: e.target.value }))}
+                      />
+                      <input
+                        className="w-full rounded border border-gray-300 px-2 py-1"
+                        placeholder={t("common.phone")}
+                        value={consignee.phone ?? ""}
+                        onChange={(e) => setConsignee((c) => ({ ...c, phone: e.target.value }))}
+                      />
+                      <textarea
+                        rows={2}
+                        className="w-full rounded border border-gray-300 px-2 py-1"
+                        placeholder={t("customers.address")}
+                        value={consignee.address ?? ""}
+                        onChange={(e) => setConsignee((c) => ({ ...c, address: e.target.value }))}
+                      />
+                      <input
+                        className="w-full rounded border border-gray-300 px-2 py-1"
+                        placeholder={t("customers.gstin")}
+                        value={consignee.gstin ?? ""}
+                        onChange={(e) => setConsignee((c) => ({ ...c, gstin: e.target.value }))}
+                      />
+                    </div>
+                  ) : null}
+                </div>
+              </details>
+            ) : null}
+
+            {asksDispatch ? (
+              <details className="rounded-lg border border-gray-200 p-2 text-xs" data-testid="pos-dispatch">
+                <summary className="cursor-pointer font-semibold text-gray-700">{t("doc.dispatch_details")}</summary>
+                <div className="mt-2 space-y-1.5">
+                  {DISPATCH_KEYS.map((key) => (
+                    <label key={key} className="block">
+                      <span className="text-[11px] text-gray-600">{t(`doc.dispatch.${key}` as I18nKey)}</span>
+                      <input
+                        className="mt-0.5 w-full rounded border border-gray-300 px-2 py-1"
+                        value={dispatch[key] ?? ""}
+                        onChange={(e) => setDispatch((d) => ({ ...d, [key]: e.target.value }))}
+                      />
+                    </label>
+                  ))}
+                </div>
+              </details>
             ) : null}
 
             {lines.length > 0 ? (

@@ -42,12 +42,18 @@ export function fyEndDate(fy: string): string {
   return `${Number(m[1]) + 1}-03-31`;
 }
 
-/** prefix + zero-padded sequence (min width 4). See the format rule above. */
-export function formatInvoiceNumber(prefix: string, seq: number): string {
+/** "2026-27" -> "26-27". */
+export function fyShortLabel(fy: string): string {
+  const m = /^\d{2}(\d{2}-\d{2})$/.exec(fy.trim());
+  return m ? m[1]! : fy.trim();
+}
+
+/** prefix + zero-padded sequence (min width 4) + optional suffix (e.g. "/26-27"). */
+export function formatInvoiceNumber(prefix: string, seq: number, suffix = ""): string {
   if (!Number.isSafeInteger(seq) || seq < 1) {
     throw new Error(`invoice sequence must be a positive integer, got ${seq}`);
   }
-  return `${prefix}${String(seq).padStart(4, "0")}`;
+  return `${prefix}${String(seq).padStart(4, "0")}${suffix}`;
 }
 
 /** Today's ISO calendar date (local time), for FY computation at bill time. */

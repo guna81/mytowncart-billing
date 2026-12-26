@@ -8,6 +8,31 @@ export type UnitKind = "count" | "weight" | "volume";
 
 export const UNIT_KINDS: readonly UnitKind[] = ["count", "weight", "volume"];
 
+/** Suggested display unit labels for retail and B2B billing (e.g. Sqft, kg, Nos). */
+export const COMMON_UNITS = [
+  "pcs", "Nos", "kg", "g", "L", "ml", "Sqft", "ft", "Rft", "m", "Box", "Pack", "Bag", "Roll", "Sheet", "Set", "Pair",
+] as const;
+
+const DECIMAL_UNIT_LABELS = new Set(["kg", "g", "gm", "gms", "l", "ltr", "ml", "sqft", "sq.ft", "ft", "rft", "m", "mtr", "cm", "mm", "mt", "ton"]);
+
+export function defaultUnitLabel(unitKind: UnitKind): string {
+  return unitKind === "weight" ? "kg" : unitKind === "volume" ? "L" : "pcs";
+}
+
+export function resolveUnitLabel(unitKind: UnitKind, unitLabel?: string | null): string {
+  const trimmed = (unitLabel ?? "").trim();
+  return trimmed || defaultUnitLabel(unitKind);
+}
+
+/** Suggests a compatible UnitKind when the seller picks a unit label like "Sqft" or "L". */
+export function suggestedUnitKindForLabel(label: string): UnitKind | null {
+  const norm = label.trim().toLowerCase();
+  if (!norm) return null;
+  if (norm === "l" || norm === "ltr" || norm === "ml") return "volume";
+  if (DECIMAL_UNIT_LABELS.has(norm)) return "weight";
+  return null;
+}
+
 /** 1 whole unit in milli-units. */
 export const QTY_UNIT = 1_000;
 

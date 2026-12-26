@@ -320,6 +320,7 @@ export class MemoryRepository implements BillingRepository {
         categoryId: input.categoryId,
         categoryName: this.categoryName(input.categoryId),
         unitKind: input.unitKind,
+        unitLabel: input.unitLabel !== undefined ? input.unitLabel.trim() : (existing.unitLabel ?? ""),
         pricePaise: input.pricePaise,
         mrpPaise: input.mrpPaise,
         taxRateBp: input.taxRateBp,
@@ -372,6 +373,7 @@ export class MemoryRepository implements BillingRepository {
       categoryId: input.categoryId,
       categoryName: this.categoryName(input.categoryId),
       unitKind: input.unitKind,
+      unitLabel: input.unitLabel?.trim() ?? "",
       pricePaise: input.pricePaise,
       mrpPaise: input.mrpPaise,
       taxRateBp: input.taxRateBp,
@@ -591,7 +593,7 @@ export class MemoryRepository implements BillingRepository {
     const key = `${bill.fy}${bill.prefix}`;
     const seq = this.invoiceCounters.get(key) ?? 1;
     this.invoiceCounters.set(key, seq + 1);
-    const number = formatInvoiceNumber(bill.prefix, seq);
+    const number = formatInvoiceNumber(bill.prefix, seq, bill.suffix ?? "");
     const id = this.nextIds.bill++;
     const lines: BillLineRow[] = bill.lines.map((l, i) => ({
       id: this.nextIds.line++,

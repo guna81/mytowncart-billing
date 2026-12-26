@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** Blocks shared by the document templates. */
-import { formatPaise, isValidUpiId, type DocToggle, type DocumentSettings } from "@mytowncart-billing/core";
+import { formatPaise, gstStateLabel, isValidUpiId, type DocToggle, type DocumentSettings } from "@mytowncart-billing/core";
 import type { ShopProfile } from "@mytowncart-billing/storage";
 import { UpiQrCode } from "../components/UpiQrCode";
 import { t } from "../i18n";
@@ -22,6 +22,7 @@ export const percent = (bp: number) => `${bp / 100}%`;
 
 export function ShopHeader({ shop, on, center }: { shop: Shop; on: Toggles; center?: boolean }) {
   const { profile, settings, logo } = shop;
+  const stateLabel = on.gstin && profile?.gstin ? gstStateLabel(profile.gstin) : "";
   return (
     <div className={center ? "text-center" : "flex items-start gap-3"}>
       {on.logo && logo ? (
@@ -32,6 +33,7 @@ export function ShopHeader({ shop, on, center }: { shop: Shop; on: Toggles; cent
         {on.address && profile?.address ? <p className="whitespace-pre-line">{profile.address}</p> : null}
         {on.phone && profile?.phone ? <p>{profile.phone}</p> : null}
         {on.gstin && profile?.gstin ? <p>GSTIN {profile.gstin}</p> : null}
+        {stateLabel ? <p>{t("doc.state_name")}: {stateLabel}</p> : null}
         {settings.licenceText ? <p className="whitespace-pre-line">{settings.licenceText}</p> : null}
       </div>
     </div>
@@ -39,9 +41,9 @@ export function ShopHeader({ shop, on, center }: { shop: Shop; on: Toggles; cent
 }
 
 /** Lines printed under an item name. */
-export function itemDetails(line: ViewLine, on: Toggles): string[] {
+export function itemDetails(line: ViewLine, on: Toggles, opts?: { skipHsn?: boolean }): string[] {
   return [
-    on.hsn && line.hsn ? `HSN ${line.hsn}` : "",
+    !opts?.skipHsn && on.hsn && line.hsn ? `HSN ${line.hsn}` : "",
     on.mrp && line.mrpPaise > 0 ? `MRP ${formatPaise(line.mrpPaise)}` : "",
     on.discount && line.discountPaise > 0 ? `${t("doc.discount")} ${formatPaise(line.discountPaise)}` : "",
     on.batch && line.batch ? `${t("doc.batch")} ${line.batch}` : "",
@@ -68,11 +70,23 @@ export function UpiBlock({ shop, on, amountPaise, note, size = 100 }: { shop: Sh
 export function BankBlock({ shop, on }: { shop: Shop; on: Toggles }) {
   const bank = shop.settings.bank;
   if (!on.bankDetails || !bank.accountNumber) return null;
+  const branchIfsc = [bank.branch, bank.ifsc ? `IFSC ${bank.ifsc}` : ""].filter(Boolean).join(" · ");
   return (
     <div className="text-xs">
       <p className="font-semibold">{t("doc.bank_details")}</p>
       <p>{[bank.accountName, bank.bankName].filter(Boolean).join(" · ")}</p>
-      <p>A/C {bank.accountNumber}{bank.ifsc ? ` · IFSC ${bank.ifsc}` : ""}</p>
+      <p>A/C {bank.accountNumber}{branchIfsc ? ` · ${branchIfsc}` : ""}</p>
+      {bank.swift ? <p>{t("doc.bank.swift")}: {bank.swift}</p> : null}
+    </div>
+  );
+}
+
+export function DeclarationBlock({ shop }: { shop: Shop }) {
+  if (!shop.settings.declaration.trim()) return null;
+  return (
+    <div className="text-xs">
+      <p className="font-semibold">{t("doc.declaration")}</p>
+      <p className="whitespace-pre-line">{shop.settings.declaration}</p>
     </div>
   );
 }

@@ -124,6 +124,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "bill_snapshot",
         sql: include_str!("../migrations/0020_bill_snapshot.sql"),
     },
+    Migration {
+        version: 21,
+        name: "item_unit_label",
+        sql: include_str!("../migrations/0021_item_unit_label.sql"),
+    },
 ];
 
 /// Version whose application also runs [`repair_missing_columns`].

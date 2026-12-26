@@ -4,6 +4,8 @@ import { useNavigate, useParams } from "react-router-dom";
 
 import {
   checkImage,
+  COMMON_UNITS,
+  defaultUnitLabel,
   formatPaise,
   formatQty,
   IMAGE_MIME,
@@ -14,6 +16,7 @@ import {
   groupMarketplaceCategories,
   stockUnitsOf,
   suggestCategoryForItem,
+  suggestedUnitKindForLabel,
   UNIT_KINDS,
   type UnitKind,
 } from "@mytowncart-billing/core";
@@ -58,6 +61,7 @@ export function ItemFormScreen() {
   const [mtcChoice, setMtcChoice] = useState<string>("");
   const [isCreatingCategory, setIsCreatingCategory] = useState(false);
   const [unitKind, setUnitKind] = useState<UnitKind>("count");
+  const [unitLabel, setUnitLabel] = useState("");
   const [price, setPrice] = useState("");
   const [mrp, setMrp] = useState("");
   const [costPrice, setCostPrice] = useState("");
@@ -249,6 +253,7 @@ export function ItemFormScreen() {
           setDescription(text);
           setCategoryId(item.categoryId);
           setUnitKind(item.unitKind);
+          setUnitLabel(item.unitLabel ?? "");
           setPrice(formatPaise(item.pricePaise));
           setMrp(formatPaise(item.mrpPaise));
           setCostPrice(item.costPricePaise ? formatPaise(item.costPricePaise) : "");
@@ -363,6 +368,7 @@ export function ItemFormScreen() {
           customAttributes: finalAttributes,
           categoryId: finalCategoryId,
           unitKind,
+          unitLabel: unitLabel.trim(),
           taxRateBp: taxBp,
           hsnCode: hsnCode.trim(),
           costPricePaise,
@@ -419,6 +425,7 @@ export function ItemFormScreen() {
         catalogEntryId,
         categoryId: finalCategoryId,
         unitKind,
+        unitLabel: unitLabel.trim(),
         pricePaise,
         mrpPaise,
         taxRateBp: taxBp,
@@ -759,6 +766,29 @@ export function ItemFormScreen() {
                   <option key={k} value={k}>{t(`item_form.unit.${k}`)}</option>
                 ))}
               </select>
+            </label>
+
+            <label className={labelCls}>
+              <span className="flex items-center justify-between">
+                <span>{t("item_form.unit_label")}</span>
+                <span className="text-xs text-gray-600 font-normal">{t("item_form.optional")}</span>
+              </span>
+              <input
+                data-testid="item-unit-label"
+                list="item-common-units"
+                className={inputCls}
+                placeholder={defaultUnitLabel(unitKind)}
+                value={unitLabel}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setUnitLabel(next);
+                  const suggested = suggestedUnitKindForLabel(next);
+                  if (suggested && unitKind === "count") setUnitKind(suggested);
+                }}
+              />
+              <datalist id="item-common-units">
+                {COMMON_UNITS.map((u) => <option key={u} value={u} />)}
+              </datalist>
             </label>
 
             <label className={`${labelCls} md:col-span-2`}>

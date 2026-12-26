@@ -10,7 +10,7 @@ import { formatDateTime } from "../lib/formatDate";
 import { paymentModeLabel } from "../lib/labels";
 import type { BillView } from "./billView";
 import {
-  BankBlock, itemDetails, percent, qtyText, rupees, ShopHeader, SignBlock, TermsBlock, UpiBlock,
+  BankBlock, DeclarationBlock, itemDetails, percent, qtyText, rupees, ShopHeader, SignBlock, TermsBlock, UpiBlock,
   type Shop, type Toggles,
 } from "./parts";
 
@@ -34,11 +34,28 @@ export function InvoiceDoc({ bill, view, shop, on, template, proforma }: Invoice
   const head = modern ? `${cell} bg-slate-100 text-[10px] uppercase` : `${cell} bg-gray-100`;
   const box = modern ? "rounded-xl border border-slate-200 p-3" : "border border-gray-800 p-2";
   const showTax = view.gst && on.taxBreakdown;
+  const showRateIncl = showTax && on.rateInclTax;
   const taxHeads = view.interState ? (["IGST"] as const) : ([t("print.cgst"), t("print.sgst")] as const);
   const taxOf = (row: { cgstPaise: number; sgstPaise: number; igstPaise: number }) =>
     view.interState ? [row.igstPaise] : [row.cgstPaise, row.sgstPaise];
   // Money already received and still owed. A proforma has neither.
   const paidPaise = view.totalPaise - view.creditPaise;
+
+  const dispatchEntries = on.dispatchDetails && view.dispatch
+    ? ([
+        ["doc.dispatch.deliveryNote", view.dispatch.deliveryNote],
+        ["doc.dispatch.paymentTerms", view.dispatch.paymentTerms],
+        ["doc.dispatch.referenceNo", view.dispatch.referenceNo],
+        ["doc.dispatch.otherReferences", view.dispatch.otherReferences],
+        ["doc.dispatch.dispatchDocNo", view.dispatch.dispatchDocNo],
+        ["doc.dispatch.deliveryNoteDate", view.dispatch.deliveryNoteDate],
+        ["doc.dispatch.dispatchedThrough", view.dispatch.dispatchedThrough],
+        ["doc.dispatch.destination", view.dispatch.destination],
+        ["doc.dispatch.termsOfDelivery", view.dispatch.termsOfDelivery],
+      ] as const).filter(([, val]) => Boolean(val?.trim()))
+    : [];
+  const showConsignee = on.consignee && Boolean(view.consignee);
+  const showMetaRow = Boolean(view.buyer || showConsignee || dispatchEntries.length || view.snapshot.fields?.length || (view.gst && view.placeOfSupply) || (on.cashier && view.snapshot.cashier));
 
   const total = (label: string, value: string, strong = false) => (
     <div className={`flex justify-between gap-4 px-2 py-0.5 ${strong ? "text-sm font-bold" : ""}`}>
@@ -63,21 +80,35 @@ export function InvoiceDoc({ bill, view, shop, on, template, proforma }: Invoice
 
       {view.composition ? <p className="text-center font-semibold">{t("doc.composition_declaration")}</p> : null}
 
-      {view.buyer || view.snapshot.fields?.length ? (
+      {showMetaRow ? (
         <div className="grid grid-cols-2 gap-3">
-          <div className={box}>
+          <div className={`${box} space-y-2`}>
+            {showConsignee && view.consignee ? (
+              <div>
+                <p className="text-[10px] font-bold uppercase text-gray-500">{t("doc.consignee")}</p>
+                <p className="font-semibold">{view.consignee.name}</p>
+                {view.consignee.phone ? <p>{view.consignee.phone}</p> : null}
+                {view.consignee.address ? <p className="whitespace-pre-line">{view.consignee.address}</p> : null}
+                {view.consignee.gstin ? <p>GSTIN {view.consignee.gstin}</p> : null}
+                {view.consigneeState ? <p>{t("doc.state_name")}: {view.consigneeState}</p> : null}
+              </div>
+            ) : null}
             {view.buyer ? (
-              <>
+              <div className={showConsignee ? "border-t border-gray-200 pt-2" : ""}>
                 <p className="text-[10px] font-bold uppercase text-gray-500">{t("print.buyer")}</p>
                 <p className="font-semibold">{view.buyer.name}</p>
                 {view.buyer.phone ? <p>{view.buyer.phone}</p> : null}
                 {view.buyer.address ? <p className="whitespace-pre-line">{view.buyer.address}</p> : null}
                 {view.buyer.gstin ? <p>GSTIN {view.buyer.gstin}</p> : null}
-              </>
+                {view.buyerState ? <p>{t("doc.state_name")}: {view.buyerState}</p> : null}
+              </div>
             ) : null}
           </div>
-          <div className={box}>
+          <div className={`${box} space-y-0.5`}>
             {view.gst && view.placeOfSupply ? <p>{t("doc.place_of_supply")}: {view.placeOfSupply}</p> : null}
+            {dispatchEntries.map(([key, val]) => (
+              <p key={key}><span className="text-gray-600">{t(key)}:</span> {val}</p>
+            ))}
             {view.snapshot.fields?.map((f) => <p key={f.label}>{f.label}: {f.value}</p>)}
             {on.cashier && view.snapshot.cashier ? <p>{t("doc.billed_by")}: {view.snapshot.cashier}</p> : null}
           </div>
@@ -89,8 +120,11 @@ export function InvoiceDoc({ bill, view, shop, on, template, proforma }: Invoice
           <tr className="text-left">
             <th className={head}>#</th>
             <th className={head}>{t("print.item")}</th>
+            {on.hsn ? <th className={head}>{t("print.hsn")}</th> : null}
             <th className={`${head} text-right`}>{t("common.qty")}</th>
+            {showRateIncl ? <th className={`${head} text-right`}>{t("doc.rate_incl_tax")}</th> : null}
             <th className={`${head} text-right`}>{t("print.rate")}</th>
+            {on.unit ? <th className={head}>{t("doc.per")}</th> : null}
             {showTax ? <th className={`${head} text-right`}>{t("print.taxable_value")}</th> : null}
             {showTax ? taxHeads.map((h) => <th key={h} className={`${head} text-right`}>{h}</th>) : null}
             <th className={`${head} text-right`}>{t("common.total")}</th>
@@ -102,12 +136,18 @@ export function InvoiceDoc({ bill, view, shop, on, template, proforma }: Invoice
               <td className={cell}>{i + 1}</td>
               <td className={cell}>
                 <span className="font-semibold">{line.name}</span>
-                {itemDetails(line, on).length ? (
-                  <span className="block text-[10px] text-gray-600">{itemDetails(line, on).join(" · ")}</span>
+                {on.lineNote && line.note ? (
+                  <span className="block whitespace-pre-line text-[10px] italic text-gray-700">{line.note}</span>
+                ) : null}
+                {itemDetails(line, on, { skipHsn: on.hsn }).length ? (
+                  <span className="block text-[10px] text-gray-600">{itemDetails(line, on, { skipHsn: on.hsn }).join(" · ")}</span>
                 ) : null}
               </td>
+              {on.hsn ? <td className={`${cell} font-mono`}>{line.hsn || "—"}</td> : null}
               <td className={`${cell} text-right`}>{qtyText(line, on)}</td>
-              <td className={`${cell} text-right font-mono`}>{formatPaise(line.ratePaise)}</td>
+              {showRateIncl ? <td className={`${cell} text-right font-mono`}>{formatPaise(line.rateInclPaise)}</td> : null}
+              <td className={`${cell} text-right font-mono`}>{formatPaise(showRateIncl ? line.rateExclPaise : line.ratePaise)}</td>
+              {on.unit ? <td className={cell}>{line.unit || "—"}</td> : null}
               {showTax ? <td className={`${cell} text-right font-mono`}>{formatPaise(line.taxablePaise)}</td> : null}
               {showTax
                 ? taxOf(line).map((v, n) => (
@@ -126,27 +166,52 @@ export function InvoiceDoc({ bill, view, shop, on, template, proforma }: Invoice
       <div className="grid grid-cols-[1fr_270px] items-start gap-4">
         <div className="space-y-2">
           {on.amountInWords ? (
-            <p><span className="font-semibold">{t("print.amount_in_words")}:</span> <em>{amountInWords(view.totalPaise)}</em></p>
+            <div className="flex items-baseline justify-between gap-2">
+              <p><span className="font-semibold">{t("print.amount_in_words")}:</span> <em>{amountInWords(view.totalPaise)}</em></p>
+              <span className="shrink-0 text-[10px] italic text-gray-600">E. &amp; O.E</span>
+            </div>
           ) : null}
-          {showTax && view.taxRows.length ? (
-            <table className="w-full border-collapse">
-              <thead>
-                <tr>
-                  <th className={`${head} text-left`}>{t("print.tax_summary")}</th>
-                  <th className={`${head} text-right`}>{t("print.taxable_value")}</th>
-                  {taxHeads.map((h) => <th key={h} className={`${head} text-right`}>{h}</th>)}
-                </tr>
-              </thead>
-              <tbody>
-                {view.taxRows.map((row) => (
-                  <tr key={row.taxRateBp} className="font-mono">
-                    <td className={cell}>{percent(row.taxRateBp)}</td>
-                    <td className={`${cell} text-right`}>{formatPaise(row.taxablePaise)}</td>
-                    {taxOf(row).map((v, n) => <td key={n} className={`${cell} text-right`}>{formatPaise(v)}</td>)}
+          {showTax && view.hsnTaxRows.length ? (
+            <div className="space-y-1">
+              <table className="w-full border-collapse" data-testid="hsn-tax-summary">
+                <thead>
+                  <tr>
+                    <th className={`${head} text-left`}>{t("print.hsn")}</th>
+                    <th className={`${head} text-right`}>{t("print.taxable_value")}</th>
+                    {taxHeads.map((h) => (
+                      <th key={h} className={`${head} text-right`}>{h}</th>
+                    ))}
+                    <th className={`${head} text-right`}>{t("doc.total_tax_amount")}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {view.hsnTaxRows.map((row) => (
+                    <tr key={`${row.hsn}-${row.taxRateBp}`} className="font-mono">
+                      <td className={cell}>{row.hsn || "—"}</td>
+                      <td className={`${cell} text-right`}>{formatPaise(row.taxablePaise)}</td>
+                      {taxOf(row).map((v, n) => (
+                        <td key={n} className={`${cell} text-right`}>
+                          {formatPaise(v)}
+                          <span className="block text-[9px] text-gray-500">{percent(row.taxRateBp / taxHeads.length)}</span>
+                        </td>
+                      ))}
+                      <td className={`${cell} text-right`}>{formatPaise(row.totalTaxPaise)}</td>
+                    </tr>
+                  ))}
+                  <tr className="font-mono font-bold">
+                    <td className={cell}>{t("pos.total")}</td>
+                    <td className={`${cell} text-right`}>{formatPaise(view.taxablePaise)}</td>
+                    {taxOf(view).map((v, n) => (
+                      <td key={n} className={`${cell} text-right`}>{formatPaise(v)}</td>
+                    ))}
+                    <td className={`${cell} text-right`}>{formatPaise(view.totalTaxPaise)}</td>
+                  </tr>
+                </tbody>
+              </table>
+              {on.amountInWords && view.totalTaxPaise > 0 ? (
+                <p><span className="font-semibold">{t("doc.tax_amount_in_words")}:</span> <em>{amountInWords(view.totalTaxPaise)}</em></p>
+              ) : null}
+            </div>
           ) : null}
           {!proforma && bill.payments.length ? (
             <p>{t("bill.payments")}: {bill.payments.map((p) => `${paymentModeLabel(p.mode)} ${rupees(p.amountPaise)}`).join(" · ")}</p>
@@ -185,9 +250,16 @@ export function InvoiceDoc({ bill, view, shop, on, template, proforma }: Invoice
         </div>
       </div>
 
+      <DeclarationBlock shop={shop} />
       <TermsBlock shop={shop} on={on} />
       {on.thankYou && !proforma ? <p className="text-center">{shop.profile?.receiptFooter || t("print.thank_you")}</p> : null}
       {on.signature || on.seal ? <SignBlock shop={shop} on={on} buyer={!modern} /> : null}
+      {shop.settings.jurisdiction.trim() ? (
+        <p className="text-center text-[11px] font-semibold uppercase">{shop.settings.jurisdiction}</p>
+      ) : null}
+      {on.computerGenerated ? (
+        <p className="text-center text-[10px] text-gray-600">{t("doc.computer_generated_note")}</p>
+      ) : null}
     </div>
   );
 }
