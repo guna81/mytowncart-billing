@@ -2,6 +2,7 @@
 import { HostedBackupPanel } from "../components/hosted/HostedBackupPanel";
 import { isHosted } from "../lib/hosted/mode";
 import { useEffect, useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { APP_VERSION, formatQty, parseQty } from "@mytowncart-billing/core";
 import type { ShopProfile } from "@mytowncart-billing/storage";
@@ -12,12 +13,19 @@ import { DiagnosticsPanel } from "../components/DiagnosticsPanel";
 import { LanServerPanel } from "../components/LanServerPanel";
 import { UpdateAvailableButton } from "../components/UpdateAvailableButton";
 import { PageHeader } from "../components/ui";
-import { setLocale as setI18nLocale, t, type SupportedLocale } from "../i18n";
+import { setLocale as setI18nLocale, t, type I18nKey, type SupportedLocale } from "../i18n";
 import { DocumentsPanel } from "../components/DocumentsPanel";
 import { getRepository } from "../lib/repository";
 import { processLogoFile, SHOP_LOGO_KEY, SHOP_SEAL_KEY, SHOP_SIGNATURE_KEY } from "../lib/shopLogo";
 import { SignImageField } from "../components/SignImageField";
 import { useAppStore } from "../store/appStore";
+
+const SETTINGS_TABS = ["shop", "documents", "backup", "system"] as const;
+type SettingsTab = (typeof SETTINGS_TABS)[number];
+
+function parseSettingsTab(value: string | null): SettingsTab {
+  return SETTINGS_TABS.includes(value as SettingsTab) ? (value as SettingsTab) : "shop";
+}
 
 const inputCls = "mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-2xs";
 const labelCls = "block text-sm font-medium text-gray-700";
@@ -40,6 +48,12 @@ export function SettingsScreen() {
   const handleLanguageChange = (next: SupportedLocale) => {
     setI18nLocale(next);
     setAppLocale(next);
+  };
+
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = parseSettingsTab(searchParams.get("tab"));
+  const setActiveTab = (tab: SettingsTab) => {
+    setSearchParams(tab === "shop" ? {} : { tab }, { replace: true });
   };
 
   const [form, setForm] = useState<Partial<ShopProfile>>({});
@@ -124,8 +138,36 @@ export function SettingsScreen() {
     <div className="max-w-4xl mx-auto space-y-6">
       <PageHeader title={t("settings.title")} />
 
-      <form onSubmit={(e) => void onSubmit(e)} className="space-y-6">
-        <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-xs">
+      <div
+        role="tablist"
+        aria-label={t("settings.title")}
+        className="flex flex-wrap gap-1 border-b border-gray-200"
+      >
+        {SETTINGS_TABS.map((tab) => {
+          const active = activeTab === tab;
+          return (
+            <button
+              key={tab}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              data-testid={`settings-tab-${tab}`}
+              onClick={() => setActiveTab(tab)}
+              className={`-mb-px border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
+                active
+                  ? "border-blue-600 text-blue-700"
+                  : "border-transparent text-gray-600 hover:border-gray-300 hover:text-gray-900"
+              }`}
+            >
+              {t(`settings.tab.${tab}` as I18nKey)}
+            </button>
+          );
+        })}
+      </div>
+
+      {activeTab === "shop" ? (
+        <form onSubmit={(e) => void onSubmit(e)} className="space-y-6">
+          <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-xs">
           <h2 className="font-semibold mb-3">{t("settings.shop")}</h2>
 
           {/* Shop Logo Provision */}
@@ -283,122 +325,143 @@ export function SettingsScreen() {
           </div>
         </section>
 
-        {isHosted() ? (
-          <HostedBackupPanel />
-        ) : (
-          <>
-            <BackupPanel />
-            <LanServerPanel />
-            <DiagnosticsPanel />
-            <DemoDataPanel />
-            <ResetDataPanel />
-          </>
-        )}
+          {error ? <p className="text-sm text-red-600">{error}</p> : null}
+          {saved ? (
+            <p className="text-sm text-green-700" data-testid="settings-saved">
+              {t("settings.saved")}
+            </p>
+          ) : null}
+          <div className="flex justify-end pt-2">
+            <button
+              type="submit"
+              data-testid="settings-save"
+              className="rounded bg-blue-600 px-6 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700"
+            >
+              {t("common.save")}
+            </button>
+          </div>
+        </form>
+      ) : null}
 
-        <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-xs text-sm text-gray-600">
-          <h2 className="font-semibold mb-2 text-gray-800">{t("settings.printer")}</h2>
-          <p>{t("settings.printer_note")}</p>
-          <h2 className="font-semibold mt-4 mb-2 text-gray-800">{t("settings.updates")}</h2>
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="text-xs text-gray-500 font-mono">v{APP_VERSION}</span>
+      {activeTab === "documents" ? (
+        <div className="space-y-6">
+          <DocumentsPanel />
+          <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-xs text-sm text-gray-600">
+            <h2 className="font-semibold mb-2 text-gray-800">{t("settings.printer")}</h2>
+            <p>{t("settings.printer_note")}</p>
+          </section>
+        </div>
+      ) : null}
+
+      {activeTab === "backup" ? (
+        <div className="space-y-6">
+          {isHosted() ? (
+            <HostedBackupPanel />
+          ) : (
+            <>
+              <BackupPanel />
+              <DemoDataPanel />
+              <ResetDataPanel />
+            </>
+          )}
+        </div>
+      ) : null}
+
+      {activeTab === "system" ? (
+        <div className="space-y-6">
+          <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-xs text-sm text-gray-600">
+            <h2 className="font-semibold mb-2 text-gray-800">{t("settings.language")}</h2>
+            <div className="flex flex-wrap gap-2 mt-2">
               <button
                 type="button"
-                data-testid="check-updates-btn"
-                disabled={updateChecking}
-                onClick={() => void runUpdateCheck(true)}
-                className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 shadow-xs hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                data-testid="lang-en"
+                onClick={() => handleLanguageChange("en")}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors ${
+                  locale === "en"
+                    ? "bg-blue-50 border-blue-500 text-blue-700 shadow-xs"
+                    : "bg-white border-gray-300 text-gray-700 hover:bg-gray-50"
+                }`}
               >
-                {updateChecking ? t("update.checking") : t("update.check")}
+                English
+              </button>
+              <button
+                type="button"
+                data-testid="lang-hi"
+                onClick={() => handleLanguageChange("hi")}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors ${
+                  locale === "hi"
+                    ? "bg-blue-50 border-blue-500 text-blue-700 shadow-xs"
+                    : "bg-white border-gray-300 text-gray-700 hover:bg-gray-50"
+                }`}
+              >
+                हिन्दी (Hindi)
+              </button>
+              <button
+                type="button"
+                data-testid="lang-ta"
+                onClick={() => handleLanguageChange("ta")}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors ${
+                  locale === "ta"
+                    ? "bg-blue-50 border-blue-500 text-blue-700 shadow-xs"
+                    : "bg-white border-gray-300 text-gray-700 hover:bg-gray-50"
+                }`}
+              >
+                தமிழ் (Tamil)
               </button>
             </div>
 
-            {updateChecking ? (
-              <p className="text-xs text-gray-500 flex items-center gap-1.5">
-                <span className="h-1.5 w-1.5 rounded-full bg-blue-500 animate-pulse" />
-                {t("update.checking")}
-              </p>
-            ) : updateInfo ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-medium text-amber-700">
-                  {t("update.available", { version: updateInfo.tag })}
-                </span>
-                <UpdateAvailableButton variant="pill" label={t("update.download")} />
+            <h2 className="font-semibold mt-5 mb-2 text-gray-800">{t("settings.updates")}</h2>
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs text-gray-500 font-mono">v{APP_VERSION}</span>
+                <button
+                  type="button"
+                  data-testid="check-updates-btn"
+                  disabled={updateChecking}
+                  onClick={() => void runUpdateCheck(true)}
+                  className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 shadow-xs hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                >
+                  {updateChecking ? t("update.checking") : t("update.check")}
+                </button>
               </div>
-            ) : updateCheckResult?.failed ? (
-              <p className="text-xs text-amber-700">
-                {t("update.check_failed")}
-              </p>
-            ) : updateCheckResult ? (
-              <p className="text-xs text-green-700 flex items-center gap-1.5">
-                <span className="h-1.5 w-1.5 rounded-full bg-green-500" />
-                {t("update.up_to_date", { version: `v${APP_VERSION}` })}
-              </p>
-            ) : null}
 
-            <p className="text-xs text-gray-500">
-              {t("update.backup_first")}
-            </p>
-          </div>
-          <h2 className="font-semibold mt-4 mb-2 text-gray-800">{t("settings.language")}</h2>
-          <div className="flex flex-wrap gap-2 mt-2">
-            <button
-              type="button"
-              data-testid="lang-en"
-              onClick={() => handleLanguageChange("en")}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors ${
-                locale === "en"
-                  ? "bg-blue-50 border-blue-500 text-blue-700 shadow-xs"
-                  : "bg-white border-gray-300 text-gray-700 hover:bg-gray-50"
-              }`}
-            >
-              English
-            </button>
-            <button
-              type="button"
-              data-testid="lang-hi"
-              onClick={() => handleLanguageChange("hi")}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors ${
-                locale === "hi"
-                  ? "bg-blue-50 border-blue-500 text-blue-700 shadow-xs"
-                  : "bg-white border-gray-300 text-gray-700 hover:bg-gray-50"
-              }`}
-            >
-              हिन्दी (Hindi)
-            </button>
-            <button
-              type="button"
-              data-testid="lang-ta"
-              onClick={() => handleLanguageChange("ta")}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors ${
-                locale === "ta"
-                  ? "bg-blue-50 border-blue-500 text-blue-700 shadow-xs"
-                  : "bg-white border-gray-300 text-gray-700 hover:bg-gray-50"
-              }`}
-            >
-              தமிழ் (Tamil)
-            </button>
-          </div>
-        </section>
+              {updateChecking ? (
+                <p className="text-xs text-gray-500 flex items-center gap-1.5">
+                  <span className="h-1.5 w-1.5 rounded-full bg-blue-500 animate-pulse" />
+                  {t("update.checking")}
+                </p>
+              ) : updateInfo ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-medium text-amber-700">
+                    {t("update.available", { version: updateInfo.tag })}
+                  </span>
+                  <UpdateAvailableButton variant="pill" label={t("update.download")} />
+                </div>
+              ) : updateCheckResult?.failed ? (
+                <p className="text-xs text-amber-700">
+                  {t("update.check_failed")}
+                </p>
+              ) : updateCheckResult ? (
+                <p className="text-xs text-green-700 flex items-center gap-1.5">
+                  <span className="h-1.5 w-1.5 rounded-full bg-green-500" />
+                  {t("update.up_to_date", { version: `v${APP_VERSION}` })}
+                </p>
+              ) : null}
 
-        {error ? <p className="text-sm text-red-600">{error}</p> : null}
-        {saved ? (
-          <p className="text-sm text-green-700" data-testid="settings-saved">
-            {t("settings.saved")}
-          </p>
-        ) : null}
-        <div className="flex justify-end pt-2">
-          <button
-            type="submit"
-            data-testid="settings-save"
-            className="rounded bg-blue-600 px-6 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700"
-          >
-            {t("common.save")}
-          </button>
+              <p className="text-xs text-gray-500">
+                {t("update.backup_first")}
+              </p>
+            </div>
+          </section>
+
+          {!isHosted() ? (
+            <>
+              <LanServerPanel />
+              <DiagnosticsPanel />
+            </>
+          ) : null}
         </div>
-      </form>
-
-      <DocumentsPanel />
+      ) : null}
     </div>
   );
 }

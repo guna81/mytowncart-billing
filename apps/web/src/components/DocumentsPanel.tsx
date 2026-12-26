@@ -160,7 +160,7 @@ export function DocumentsPanel() {
 
       <div className="mt-3 grid grid-cols-1 gap-4 lg:grid-cols-[240px_1fr]">
         <div className="space-y-3">
-          <div className="flex gap-2">
+          <div className="grid grid-cols-2 gap-2">
             {DOC_TEMPLATES[type].map((id) => (
               <button
                 key={id}
@@ -168,7 +168,7 @@ export function DocumentsPanel() {
                 data-testid={`doc-template-${id}`}
                 aria-pressed={settings.docs[type].template === id}
                 onClick={() => patchDoc({ template: id })}
-                className={`flex flex-1 flex-col gap-1.5 rounded-lg border-2 p-1.5 text-xs font-semibold ${
+                className={`flex flex-col gap-1.5 rounded-lg border-2 p-1.5 text-xs font-semibold ${
                   settings.docs[type].template === id ? "border-blue-500 bg-blue-50 text-blue-700" : "border-gray-200 text-gray-700"
                 }`}
               >

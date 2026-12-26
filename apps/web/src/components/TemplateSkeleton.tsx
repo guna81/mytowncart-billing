@@ -47,6 +47,7 @@ function Slip({ type, template }: { type: DocType; template: string }) {
 /** A4 layouts. */
 function Page({ type, template }: { type: DocType; template: string }) {
   const boxed = template === "grid" || (type === "creditNote" && template === "detailed");
+  const classic = template === "classic";
   const modern = template === "modern";
   const money = type !== "challan" || template === "grid";
   const cell = boxed ? "border border-gray-500 -mt-px" : "border-b border-gray-200";
@@ -54,7 +55,13 @@ function Page({ type, template }: { type: DocType; template: string }) {
     <span className="mx-auto flex h-full w-20 flex-col gap-[3px] border border-gray-200 bg-white p-1.5">
       <span
         className={`flex items-start justify-between p-1 ${
-          modern ? "rounded bg-slate-800" : boxed && type !== "challan" && type !== "creditNote" ? "border border-gray-500" : ""
+          modern
+            ? "rounded bg-slate-800"
+            : classic
+              ? "border-b border-gray-300"
+              : boxed && type !== "challan" && type !== "creditNote"
+                ? "border border-gray-500"
+                : ""
         }`}
       >
         <span className="flex gap-1">
@@ -77,17 +84,34 @@ function Page({ type, template }: { type: DocType; template: string }) {
               <span className="h-3 rounded border border-gray-200" />
               <span className="h-3 rounded border border-gray-200" />
             </span>
+          ) : classic ? (
+            <span className="h-3 rounded border border-gray-200 bg-gray-50" />
           ) : null}
           <span className="flex flex-col">
             {[0, 1, 2, 3].map((i) => (
-              <span key={i} className={`flex justify-between px-0.5 py-[2px] ${cell}`}>
+              <span
+                key={i}
+                className={`flex justify-between px-0.5 py-[2px] ${
+                  classic && i === 0 ? "border-b-2 border-gray-700" : cell
+                }`}
+              >
                 <Bar w="w-7" dark={i === 0} />
                 <Bar w="w-3" dark={i === 0} />
               </span>
             ))}
           </span>
           {money ? (
-            <span className={`ml-auto flex w-9 flex-col gap-[2px] p-[3px] ${modern ? "rounded border border-gray-200" : boxed ? "border border-gray-500" : ""}`}>
+            <span
+              className={`ml-auto flex w-9 flex-col gap-[2px] p-[3px] ${
+                modern
+                  ? "rounded border border-gray-200"
+                  : classic
+                    ? "border-t border-gray-700"
+                    : boxed
+                      ? "border border-gray-500"
+                      : ""
+              }`}
+            >
               <Row w="w-3" />
               <Row w="w-4" dark />
             </span>

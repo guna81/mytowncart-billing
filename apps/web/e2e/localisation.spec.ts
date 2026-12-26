@@ -6,8 +6,9 @@ test.describe("Localisation Flow (Hindi & Tamil)", () => {
   test("switches between English, Hindi and Tamil locales dynamically", async ({ page }) => {
     await ensureSetup(page);
 
-    // 1. Go to Settings
+    // 1. Go to Settings → App & system tab
     await page.goto("/#/settings");
+    await page.getByTestId("settings-tab-system").click();
     await expect(page.getByTestId("lang-en")).toBeVisible();
     await expect(page.getByTestId("lang-hi")).toBeVisible();
     await expect(page.getByTestId("lang-ta")).toBeVisible();

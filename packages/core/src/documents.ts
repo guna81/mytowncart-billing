@@ -7,12 +7,12 @@
 export const DOC_TYPES = ["receipt", "invoice", "creditNote", "proforma", "challan", "paymentReceipt"] as const;
 export type DocType = (typeof DOC_TYPES)[number];
 
-/** Exactly two layouts per document; the first is the default. */
-export const DOC_TEMPLATES: Record<DocType, readonly [string, string]> = {
+/** Layouts per document; the first is the default. */
+export const DOC_TEMPLATES: Record<DocType, readonly [string, ...string[]]> = {
   receipt: ["compact", "detailed"],
-  invoice: ["grid", "modern"],
+  invoice: ["classic", "modern", "grid"],
   creditNote: ["simple", "detailed"],
-  proforma: ["grid", "modern"],
+  proforma: ["classic", "modern", "grid"],
   challan: ["grid", "simple"],
   paymentReceipt: ["slip", "page"],
 };

@@ -60,12 +60,16 @@ describe("buildBillView", () => {
   });
 });
 
-describe.each(["grid", "modern"])("%s invoice", (template) => {
+describe.each(["classic", "modern", "grid"])("%s invoice", (template) => {
   const render = (s: Shop) => {
     const bill = makeBill();
     const view = buildBillView(bill, profile, null);
     return html(<InvoiceDoc bill={bill} view={view} shop={s} on={effectiveToggles(s.settings, "invoice", true)} template={template} />);
   };
+
+  it("renders with its template test id", () => {
+    expect(render(shop).querySelector(`[data-testid="invoice-template-${template}"]`)).not.toBeNull();
+  });
 
   it("prints signature and seal, and drops them when switched off", () => {
     expect(render(shop).querySelectorAll('[data-testid="signature-images"] img')).toHaveLength(2);
