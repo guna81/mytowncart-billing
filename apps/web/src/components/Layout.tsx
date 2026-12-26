@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 
 import { t, type I18nKey } from "../i18n";
 import { recordEvent } from "../lib/diagnostics";
@@ -316,49 +316,55 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
         ) : (
           <div className="flex h-16 items-center justify-between px-3 border-b border-gray-100 shrink-0">
-            <NavLink
-              to="/"
-              aria-label={`${APP_NAME} home`}
-              className="flex items-center gap-2.5 min-w-0 overflow-hidden group focus:outline-none"
-            >
-              {shopLogo ? (
-                <img
-                  src={shopLogo}
-                  alt={profile?.name || APP_NAME}
-                  className="h-8 w-8 shrink-0 rounded-lg object-contain border border-gray-200 bg-white p-0.5 shadow-xs"
-                  data-testid="sidebar-shop-logo"
-                />
-              ) : (
-                <div
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white font-bold text-xs shadow-xs"
-                  data-testid="sidebar-default-logo"
-                >
-                  MTC
-                </div>
-              )}
-              <div className="leading-tight min-w-0">
-                <p className="font-bold text-sm text-gray-900 tracking-tight truncate group-hover:text-blue-600 transition-colors">
-                  {profile?.name || "MyTownCart"}
-                </p>
-                <div className="flex items-center gap-1.5 min-w-0">
+            <div className="flex items-center gap-2 min-w-0 overflow-hidden">
+              <NavLink
+                to="/"
+                aria-label={`${APP_NAME} home`}
+                className="flex items-center gap-2.5 min-w-0 overflow-hidden group focus:outline-none"
+              >
+                {shopLogo ? (
+                  <img
+                    src={shopLogo}
+                    alt={profile?.name || APP_NAME}
+                    className="h-8 w-8 shrink-0 rounded-lg object-contain border border-gray-200 bg-white p-0.5 shadow-xs"
+                    data-testid="sidebar-shop-logo"
+                  />
+                ) : (
+                  <div
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white font-bold text-xs shadow-xs"
+                    data-testid="sidebar-default-logo"
+                  >
+                    MTC
+                  </div>
+                )}
+                <div className="leading-tight min-w-0">
+                  <p className="font-bold text-sm text-gray-900 tracking-tight truncate group-hover:text-blue-600 transition-colors">
+                    {profile?.name || "MyTownCart"}
+                  </p>
                   <p className="text-[10px] uppercase font-semibold text-blue-600 tracking-wider truncate">
                     Billing POS
                   </p>
-                  {subscriptionActive !== null ? (
-                    <span
-                      data-testid="sidebar-plan-badge"
-                      className={
-                        subscriptionActive
-                          ? "shrink-0 rounded-full bg-emerald-600 px-1.5 py-0.25 text-[9px] font-bold uppercase tracking-wide text-white"
-                          : "shrink-0 rounded-full bg-gray-100 px-1.5 py-0.25 text-[9px] font-semibold uppercase tracking-wide text-gray-600"
-                      }
-                    >
-                      {subscriptionActive ? "Plus" : "Free"}
-                    </span>
-                  ) : null}
                 </div>
-              </div>
-            </NavLink>
+              </NavLink>
+              {subscriptionActive !== null ? (
+                <Link
+                  to="/mytowncart"
+                  data-testid="sidebar-plan-badge"
+                  title={
+                    subscriptionActive
+                      ? "Plus active — manage plan"
+                      : "Free plan — view Plus"
+                  }
+                  className={
+                    subscriptionActive
+                      ? "shrink-0 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white hover:bg-emerald-700 transition-colors"
+                      : "shrink-0 rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-gray-700 hover:bg-emerald-50 hover:text-emerald-700 transition-colors"
+                  }
+                >
+                  {subscriptionActive ? "Plus" : "Free"}
+                </Link>
+              ) : null}
+            </div>
             <button
               type="button"
               onClick={() => setCollapsed(true)}

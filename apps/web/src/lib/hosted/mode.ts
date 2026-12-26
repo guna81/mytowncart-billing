@@ -23,6 +23,18 @@ export const HOSTED_CLIENT_NAME = "MyTownCart Billing (web)";
 /** Marketing and product overview page on the main MyTownCart domain. */
 export const BILLING_LANDING_URL = "https://www.mytowncart.com/billing";
 
+/** Plan & Billing management page on MyTownCart web. */
+export const SELLER_BILLING_URL = "https://www.mytowncart.com/seller/billing";
+
+/**
+ * External web billing / upgrade links are allowed on Web and Desktop builds.
+ * If a Play Store Android build flag (`VITE_PLAY_STORE=1`) is ever set, hide
+ * external upgrade CTAs to stay compliant with Google Play Payments Policy.
+ */
+export function canShowExternalBilling(): boolean {
+  return env.VITE_PLAY_STORE !== "1";
+}
+
 /** Where the "Download desktop app" button points. */
 export const DESKTOP_DOWNLOAD_URL = "https://billing.mytowncart.com/download/#download";
 

@@ -6,6 +6,10 @@ Reviewed against the working source on November 6, 2026.
 
 The latest published installer is [v0.1.11](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.11).
 
+### Unreleased (on main)
+
+- **Cloud backup quota & Plan bridge:** added a live cloud backup storage progress bar, snapshot count, and Free vs Plus retention callout to both hosted and desktop cloud backup panels (`CloudBackupQuotaCard`), a dedicated **Plan & Billing** card on the MyTownCart screen linking to `mytowncart.com/seller/billing`, and a clickable `Free` / `Plus` badge in the sidebar.
+
 ### New in v0.1.11
 
 - **Configurable documents & templates:** added customizable document settings with selectable templates, layout previews, signature and seal support, and restored the **Classic** A4 invoice/proforma template alongside **Modern** and **GST grid**, plus standardized printed dates and improved compact receipt wrapping.

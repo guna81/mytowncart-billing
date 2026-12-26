@@ -14,6 +14,7 @@ import {
 import { backupNow, useCloudBackupStatus } from "../../lib/hosted/cloudBackup";
 import { DESKTOP_DOWNLOAD_URL } from "../../lib/hosted/mode";
 import { getHostedRepository, signOutKeepingData } from "../../lib/hosted/session";
+import { CloudBackupQuotaCard } from "../CloudBackupQuotaCard";
 import { LegalLinks } from "./LegalLinks";
 import { RecoveryKeyConfirm } from "./RecoveryKeyConfirm";
 
@@ -94,6 +95,7 @@ export function HostedBackupPanel() {
           ? ` (${(status.lastSnapshotBytes / (1024 * 1024)).toFixed(1)} MB)`
           : ""}
       </p>
+      <CloudBackupQuotaCard refreshSignal={status.lastSuccessAt} />
       {status.storagePersisted === false ? (
         <p className="rounded bg-amber-50 px-3 py-2 text-xs text-amber-800" data-testid="hosted-storage-not-persisted">
           {t("hosted.storage_not_persisted")}

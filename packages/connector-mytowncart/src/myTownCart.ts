@@ -131,6 +131,10 @@ interface MeResponse {
     backup_retention?: number;
     backup_daily_days?: number;
     backup_max_total_bytes?: number;
+    backup_used_bytes?: number;
+    backup_snapshot_count?: number;
+    plus_backup_daily_days?: number;
+    plus_backup_max_total_bytes?: number;
   };
 }
 
@@ -511,6 +515,18 @@ export class MyTownCartConnector implements MarketplaceConnector {
           : {}),
         ...(typeof me.limits.backup_max_total_bytes === "number"
           ? { backupMaxTotalBytes: me.limits.backup_max_total_bytes }
+          : {}),
+        ...(typeof me.limits.backup_used_bytes === "number"
+          ? { backupUsedBytes: me.limits.backup_used_bytes }
+          : {}),
+        ...(typeof me.limits.backup_snapshot_count === "number"
+          ? { backupSnapshotCount: me.limits.backup_snapshot_count }
+          : {}),
+        ...(typeof me.limits.plus_backup_daily_days === "number"
+          ? { plusBackupDailyDays: me.limits.plus_backup_daily_days }
+          : {}),
+        ...(typeof me.limits.plus_backup_max_total_bytes === "number"
+          ? { plusBackupMaxTotalBytes: me.limits.plus_backup_max_total_bytes }
           : {}),
       },
       minBillingAppVersion: me.min_billing_app_version,

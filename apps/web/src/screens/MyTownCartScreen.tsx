@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { isHosted } from "../lib/hosted/mode";
+import { canShowExternalBilling, isHosted, SELLER_BILLING_URL } from "../lib/hosted/mode";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -526,7 +526,7 @@ export function MyTownCartScreen() {
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
   const sellerIsApproved = useAppStore((s) => s.sellerIsApproved);
   const setSellerIsApproved = useAppStore((s) => s.setSellerIsApproved);
-  const setSubscriptionActive = useAppStore((s) => s.setSubscriptionActive);
+  const applyMarketplaceAccount = useAppStore((s) => s.applyMarketplaceAccount);
 
   const [boundShop, setBoundShop] = useState(false);
   const [phase, setPhase] = useState<Phase>("boot");
@@ -552,7 +552,7 @@ export function MyTownCartScreen() {
       const me = await connector.me();
       setProfile(me);
       setSellerIsApproved(me.sellerIsApproved);
-      setSubscriptionActive(me.subscription?.active ?? null);
+      applyMarketplaceAccount(me);
       setMarketplace(await connector.listCategories());
     } catch (err) {
       if (err instanceof MarketplaceError && (err.code === "unauthorized" || err.code === "expired_token")) {
@@ -563,7 +563,7 @@ export function MyTownCartScreen() {
       }
       setProfileError(t("mtc.mapping_failed", { message: errorText(err) }));
     }
-  }, [setSellerIsApproved, setSubscriptionActive]);
+  }, [setSellerIsApproved, applyMarketplaceAccount]);
 
   useEffect(() => {
     void (async () => {
@@ -618,7 +618,7 @@ export function MyTownCartScreen() {
     setConnectError(null);
     bumpDataVersion();
     setProfile(null);
-    setSubscriptionActive(null);
+    applyMarketplaceAccount(null);
     setMarketplace(null);
     setPhase("disconnected");
   };
@@ -668,7 +668,7 @@ export function MyTownCartScreen() {
                           : "rounded-full bg-gray-100 px-2 py-0.5 font-medium text-gray-700"
                       }
                     >
-                      {profile.subscription.active ? "MyTownCart Plus" : "Free plan"}
+                      {profile.subscription.active ? "Plus" : "Free plan"}
                     </span>
                     {profile.subscription.active && profile.subscription.expiresAt ? (
                       <span>
@@ -709,6 +709,100 @@ export function MyTownCartScreen() {
               </p>
             ) : null}
           </section>
+
+          {profile?.subscription ? (
+            <section
+              className={`rounded border p-4 space-y-3 ${
+                profile.subscription.active
+                  ? "border-emerald-200 bg-emerald-50/40"
+                  : "border-gray-200 bg-white"
+              }`}
+              data-testid="mtc-plan-card"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm font-semibold text-gray-900">Plan &amp; Billing</h2>
+                    <span
+                      className={
+                        profile.subscription.active
+                          ? "rounded-full bg-emerald-600 px-2 py-0.5 text-xs font-semibold text-white"
+                          : "rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700"
+                      }
+                    >
+                      {profile.subscription.active ? "Plus" : "Free plan"}
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-600">
+                    {profile.subscription.active && profile.subscription.expiresAt
+                      ? `Active until ${new Date(profile.subscription.expiresAt).toLocaleDateString("en-IN", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })} · ${profile.subscription.daysRemaining} ${
+                          profile.subscription.daysRemaining === 1 ? "day" : "days"
+                        } left${profile.subscription.autoRenew ? " · Auto-renew ON" : ""}`
+                      : "Everyday POS billing, GST invoicing, and local backups stay free forever."}
+                  </p>
+                </div>
+
+                {canShowExternalBilling() ? (
+                  <a
+                    href={SELLER_BILLING_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => {
+                      if (isInTauri()) {
+                        e.preventDefault();
+                        void openReleasePage(SELLER_BILLING_URL);
+                      }
+                    }}
+                    className={
+                      profile.subscription.active
+                        ? "rounded-lg border border-emerald-600 bg-white px-3.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 transition-colors"
+                        : "rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
+                    }
+                    data-testid="mtc-plan-billing-link"
+                  >
+                    {profile.subscription.active ? "Manage Plan & Billing →" : "Upgrade to Plus →"}
+                  </a>
+                ) : null}
+              </div>
+
+              {profile.subscription.expiringSoon ? (
+                <p
+                  className="rounded-md bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900"
+                  data-testid="mtc-plan-expiring"
+                >
+                  Your Plus plan expires in {profile.subscription.daysRemaining}{" "}
+                  {profile.subscription.daysRemaining === 1 ? "day" : "days"}. Renew on MyTownCart
+                  to keep extended cloud backups and store insights active.
+                </p>
+              ) : null}
+
+              <ul className="grid gap-1.5 text-xs text-gray-700 sm:grid-cols-3">
+                <li className="flex items-start gap-1.5">
+                  <span className="text-emerald-600 font-bold">✓</span>
+                  <span>
+                    {profile.limits.plusBackupDailyDays ?? 30} daily cloud restore points &amp;{" "}
+                    {Math.round(
+                      (profile.limits.plusBackupMaxTotalBytes ?? 100 * 1024 * 1024) /
+                        (1024 * 1024),
+                    )}{" "}
+                    MB encrypted storage
+                  </span>
+                </li>
+                <li className="flex items-start gap-1.5">
+                  <span className="text-emerald-600 font-bold">✓</span>
+                  <span>Store, product &amp; service views + buyer callback leads on MyTownCart</span>
+                </li>
+                <li className="flex items-start gap-1.5">
+                  <span className="text-emerald-600 font-bold">✓</span>
+                  <span>Sponsored placement in your local area directory &amp; search</span>
+                </li>
+              </ul>
+            </section>
+          ) : null}
 
           {marketplace !== null && (
             <>

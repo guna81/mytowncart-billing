@@ -2,6 +2,10 @@
 import { create } from "zustand";
 
 import { APP_VERSION, parseDocumentSettings, type DocumentSettings } from "@mytowncart-billing/core";
+import type {
+  MarketplaceProfile,
+  MarketplaceSubscriptionStatus,
+} from "@mytowncart-billing/connector-mytowncart";
 import type { BillDetail, DayEndClosure, ShopProfile, User } from "@mytowncart-billing/storage";
 import type { PaymentSlip } from "../print/OtherDocs";
 import { isInTauri } from "../lib/tauri";
@@ -21,6 +25,15 @@ export interface PrintJob {
 
 export type SupportedLocale = "en" | "hi" | "ta";
 
+export interface BackupQuotaInfo {
+  usedBytes: number;
+  snapshotCount: number;
+  dailyDays: number;
+  maxTotalBytes: number;
+  plusDailyDays: number;
+  plusMaxTotalBytes: number;
+}
+
 interface AppState {
   booted: boolean;
   profile: ShopProfile | null;
@@ -35,6 +48,9 @@ interface AppState {
   /** Set once `me()` reports subscription status; drives the sidebar plan pill. */
   subscriptionActive: boolean | null;
   setSubscriptionActive(active: boolean | null): void;
+  subscription: MarketplaceSubscriptionStatus | null;
+  backupQuota: BackupQuotaInfo | null;
+  applyMarketplaceAccount(profile: MarketplaceProfile | null): void;
   setProfile(profile: ShopProfile | null): void;
   setShopLogo(shopLogo: string | null): void;
   setBooted(booted: boolean): void;
@@ -101,6 +117,32 @@ export const useAppStore = create<AppState>((set) => ({
   setSellerIsApproved: (sellerIsApproved) => set({ sellerIsApproved }),
   subscriptionActive: null,
   setSubscriptionActive: (subscriptionActive) => set({ subscriptionActive }),
+  subscription: null,
+  backupQuota: null,
+  applyMarketplaceAccount: (profile) => {
+    if (!profile) {
+      set({ subscriptionActive: null, subscription: null, backupQuota: null });
+      return;
+    }
+    const limits = profile.limits;
+    const hasBackupLimits =
+      typeof limits?.backupDailyDays === "number" &&
+      typeof limits?.backupMaxTotalBytes === "number";
+    set({
+      subscriptionActive: profile.subscription?.active ?? null,
+      subscription: profile.subscription ?? null,
+      backupQuota: hasBackupLimits
+        ? {
+            usedBytes: limits.backupUsedBytes ?? 0,
+            snapshotCount: limits.backupSnapshotCount ?? 0,
+            dailyDays: limits.backupDailyDays!,
+            maxTotalBytes: limits.backupMaxTotalBytes!,
+            plusDailyDays: limits.plusBackupDailyDays ?? limits.backupDailyDays!,
+            plusMaxTotalBytes: limits.plusBackupMaxTotalBytes ?? limits.backupMaxTotalBytes!,
+          }
+        : null,
+    });
+  },
   setProfile: (profile) => set({ profile }),
   setShopLogo: (shopLogo) => set({ shopLogo }),
   setBooted: (booted) => set({ booted }),

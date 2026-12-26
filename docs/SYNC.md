@@ -60,9 +60,11 @@ of truth for "what the marketplace still needs to hear".
   (e.g. a by-weight correction) stays local. Pushing a truncated number would
   look like a real sale online. The Rust `enqueue_movement` and the memory
   adapter both apply this rule.
-- **Ordered delivery.** One persisted delivery owns one exact source row.
+- **Ordered delivery & batching.** One persisted delivery owns one exact source row.
   Sale/void pairs are not netted: their order matters when stock clamps at zero.
   An unresolved predecessor blocks later movements for that item, not other items.
+  Eligible movements across distinct items are batched into a single `POST /stock/`
+  request (up to `bulkMax`) per round while preserving strict per-item ordering.
 - **Stable idempotency.** Payload and key are persisted before network I/O and
   reused after a lost response, restart or expired claim. Claim tokens fence local
   settlement; they do not cancel an already dispatched HTTP request. Backend
@@ -145,9 +147,14 @@ Both are remembered in the app setting `catalog.billing_edits`. The MyTownCart
 category, removing photos there, and grouped variants are still edited in
 MyTownCart.
 
-If MyTownCart rejects the saved session and it cannot be renewed, the sidebar
-shows **MyTownCart: sign in again**. Billing keeps working from the cached
+If MyTownCart rejects the saved session and it cannot be renewed (including during
+a hosted background cloud backup), the sidebar shows **MyTownCart: sign in again**
+without force-reloading active POS tabs. Billing keeps working from the cached
 catalog and keeps queued work until the seller signs in again.
+
+Restoring a desktop or hosted cloud backup clears the saved `catalog.device` ID so
+a restored copy on another device mints its own `device_id` and never echo-suppresses
+the original device's stock movements.
 
 The background process still uses durable stock delivery and recovery records.
 The Billing screen no longer offers per-field decisions.
@@ -230,7 +237,9 @@ default); *Sync now* sends `force=1` for stock pulls. The server provides a
 bounded continuation for a multi-page stock pull; without a grant, Billing
 saves each page's cursor and resumes after the poll interval. A 429 is displayed
 as waiting and retried using the server's `Retry-After` when available.
-The saved `sync.list_enabled` preference controls imports from MyTownCart.
+The saved `sync.auto_enabled`, `sync.details_enabled`, and `sync.list_enabled`
+preferences are persisted across restarts and control background auto-sync,
+detail pulls, and imports from MyTownCart.
 The desktop window runs marketplace sync: the LAN host does not expose all commands needed for a browser
 client to complete a sync. See `LAN.md` for the supported LAN workflows.
 

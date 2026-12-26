@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { MarketplaceError } from "@mytowncart-billing/connector-mytowncart";
 
 import { t } from "../i18n";
+import { CloudBackupQuotaCard } from "./CloudBackupQuotaCard";
 import { loadConnection, subscribeToMarketplaceSession } from "../lib/connection";
 import {
   getDesktopCloudSettings,
@@ -113,6 +114,7 @@ export function DesktopCloudBackupSection({ keyReady }: Props) {
               ? t("backup.cloud_last", { when: new Date(settings.lastSuccessAt).toLocaleString() })
               : t("backup.cloud_never")}
           </p>
+          <CloudBackupQuotaCard refreshSignal={settings?.lastSuccessAt ?? null} />
         </>
       )}
       {message ? <p className="text-sm text-green-700">{message}</p> : null}
