@@ -4,7 +4,15 @@ Reviewed against the working source on November 6, 2026.
 
 ## Release status
 
-The latest published installer is [v0.1.10](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.10).
+The latest published installer is [v0.1.11](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.11).
+
+### New in v0.1.11
+
+- **Configurable documents & templates:** added customizable document settings with selectable templates, layout previews, signature and seal support, and restored the **Classic** A4 invoice/proforma template alongside **Modern** and **GST grid**, plus standardized printed dates and improved compact receipt wrapping.
+- **B2B GST invoice details & custom display units:** added buyer GSTIN/B2B invoice fields, custom display units, and financial-year (FY) invoice numbering suffixes.
+- **Tabbed Settings screen:** organized Settings into four focused tabs (**Shop**, **Documents & printing**, **Backup & data**, and **App & system**) with URL tab syncing.
+- **Clean print and export filenames:** set descriptive, filesystem-safe filenames automatically when printing/saving PDFs and exporting CSVs (invoices, receipts, proformas, challans, credit notes, Z-reports, barcode labels, items, and reorder lists).
+- **MyTownCart Plus & item save polish:** added MyTownCart Plus subscription status and cloud backup limit indicators, and simplified item form buttons to **Save** and **Save & Publish**.
 
 ### New in v0.1.10
 

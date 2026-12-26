@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * The two A4 invoice layouts, "grid" (ruled GST bill) and "modern". Proforma
- * invoices use the same two with a different title.
+ * The three A4 invoice layouts: "grid" (ruled GST bill), "classic" (open
+ * horizontal rules), and "modern". Proforma invoices use the same three with a
+ * different title.
  */
 import { amountInWords, formatPaise } from "@mytowncart-billing/core";
 import type { BillDetail } from "@mytowncart-billing/storage";
@@ -29,10 +30,27 @@ export function invoiceTitle(view: BillView, proforma?: boolean): string {
 }
 
 export function InvoiceDoc({ bill, view, shop, on, template, proforma }: InvoiceDocProps) {
-  const modern = template === "modern";
-  const cell = modern ? "border-b border-slate-100 px-2 py-1.5" : "border border-gray-800 px-1.5 py-1";
-  const head = modern ? `${cell} bg-slate-100 text-[10px] uppercase` : `${cell} bg-gray-100`;
-  const box = modern ? "rounded-xl border border-slate-200 p-3" : "border border-gray-800 p-2";
+  const variant = template === "modern" ? "modern" : template === "classic" ? "classic" : "grid";
+  const modern = variant === "modern";
+  const classic = variant === "classic";
+  const grid = variant === "grid";
+  const cell = modern
+    ? "border-b border-slate-100 px-2 py-1.5"
+    : classic
+      ? "border-b border-gray-200 px-1.5 py-1.5"
+      : "border border-gray-800 px-1.5 py-1";
+  const head = modern
+    ? `${cell} bg-slate-100 text-[10px] uppercase`
+    : classic
+      ? "border-b-2 border-gray-800 px-1.5 py-1.5 font-semibold text-gray-700"
+      : `${cell} bg-gray-100`;
+  const summaryCell = classic ? "border-b border-gray-100 px-2 py-1" : cell;
+  const summaryHead = classic ? "border-b border-gray-200 bg-gray-50 px-2 py-1 text-gray-600" : head;
+  const box = modern
+    ? "rounded-xl border border-slate-200 p-3"
+    : classic
+      ? "rounded border border-gray-200 bg-gray-50/50 p-3"
+      : "border border-gray-800 p-2";
   const showTax = view.gst && on.taxBreakdown;
   const showRateIncl = showTax && on.rateInclTax;
   const taxHeads = view.interState ? (["IGST"] as const) : ([t("print.cgst"), t("print.sgst")] as const);
@@ -58,16 +76,24 @@ export function InvoiceDoc({ bill, view, shop, on, template, proforma }: Invoice
   const showMetaRow = Boolean(view.buyer || showConsignee || dispatchEntries.length || view.snapshot.fields?.length || (view.gst && view.placeOfSupply) || (on.cashier && view.snapshot.cashier));
 
   const total = (label: string, value: string, strong = false) => (
-    <div className={`flex justify-between gap-4 px-2 py-0.5 ${strong ? "text-sm font-bold" : ""}`}>
+    <div
+      className={`flex justify-between gap-4 px-2 py-0.5 ${
+        strong ? `text-sm font-bold${classic ? " mt-1 border-t border-gray-800 pt-1.5" : ""}` : ""
+      }`}
+    >
       <span>{label}</span>
       <span className="font-mono tabular-nums">{value}</span>
     </div>
   );
 
   return (
-    <div className="space-y-3 text-xs text-gray-900" data-testid={`invoice-template-${modern ? "modern" : "grid"}`}>
+    <div className="space-y-3 text-xs text-gray-900" data-testid={`invoice-template-${variant}`}>
       {on.copyLabel && !proforma ? <p className="text-right text-[10px] uppercase">{t("doc.original_copy")}</p> : null}
-      <div className={`flex items-start justify-between gap-6 ${modern ? "rounded-xl bg-slate-900 px-6 py-5 text-white" : box}`}>
+      <div
+        className={`flex items-start justify-between gap-6 ${
+          modern ? "rounded-xl bg-slate-900 px-6 py-5 text-white" : classic ? "border-b border-gray-300 pb-4" : box
+        }`}
+      >
         <ShopHeader shop={shop} on={on} />
         <div className="text-right">
           <h2 className="text-lg font-bold uppercase">{invoiceTitle(view, proforma)}</h2>
@@ -173,38 +199,38 @@ export function InvoiceDoc({ bill, view, shop, on, template, proforma }: Invoice
           ) : null}
           {showTax && view.hsnTaxRows.length ? (
             <div className="space-y-1">
-              <table className="w-full border-collapse" data-testid="hsn-tax-summary">
+              <table className={`w-full border-collapse${classic ? " border border-gray-200" : ""}`} data-testid="hsn-tax-summary">
                 <thead>
                   <tr>
-                    <th className={`${head} text-left`}>{t("print.hsn")}</th>
-                    <th className={`${head} text-right`}>{t("print.taxable_value")}</th>
+                    <th className={`${summaryHead} text-left`}>{t("print.hsn")}</th>
+                    <th className={`${summaryHead} text-right`}>{t("print.taxable_value")}</th>
                     {taxHeads.map((h) => (
-                      <th key={h} className={`${head} text-right`}>{h}</th>
+                      <th key={h} className={`${summaryHead} text-right`}>{h}</th>
                     ))}
-                    <th className={`${head} text-right`}>{t("doc.total_tax_amount")}</th>
+                    <th className={`${summaryHead} text-right`}>{t("doc.total_tax_amount")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {view.hsnTaxRows.map((row) => (
                     <tr key={`${row.hsn}-${row.taxRateBp}`} className="font-mono">
-                      <td className={cell}>{row.hsn || "—"}</td>
-                      <td className={`${cell} text-right`}>{formatPaise(row.taxablePaise)}</td>
+                      <td className={summaryCell}>{row.hsn || "—"}</td>
+                      <td className={`${summaryCell} text-right`}>{formatPaise(row.taxablePaise)}</td>
                       {taxOf(row).map((v, n) => (
-                        <td key={n} className={`${cell} text-right`}>
+                        <td key={n} className={`${summaryCell} text-right`}>
                           {formatPaise(v)}
                           <span className="block text-[9px] text-gray-500">{percent(row.taxRateBp / taxHeads.length)}</span>
                         </td>
                       ))}
-                      <td className={`${cell} text-right`}>{formatPaise(row.totalTaxPaise)}</td>
+                      <td className={`${summaryCell} text-right`}>{formatPaise(row.totalTaxPaise)}</td>
                     </tr>
                   ))}
                   <tr className="font-mono font-bold">
-                    <td className={cell}>{t("pos.total")}</td>
-                    <td className={`${cell} text-right`}>{formatPaise(view.taxablePaise)}</td>
+                    <td className={summaryCell}>{t("pos.total")}</td>
+                    <td className={`${summaryCell} text-right`}>{formatPaise(view.taxablePaise)}</td>
                     {taxOf(view).map((v, n) => (
-                      <td key={n} className={`${cell} text-right`}>{formatPaise(v)}</td>
+                      <td key={n} className={`${summaryCell} text-right`}>{formatPaise(v)}</td>
                     ))}
-                    <td className={`${cell} text-right`}>{formatPaise(view.totalTaxPaise)}</td>
+                    <td className={`${summaryCell} text-right`}>{formatPaise(view.totalTaxPaise)}</td>
                   </tr>
                 </tbody>
               </table>
@@ -224,7 +250,15 @@ export function InvoiceDoc({ bill, view, shop, on, template, proforma }: Invoice
           ) : null}
         </div>
 
-        <div className={modern ? "overflow-hidden rounded-xl border border-slate-200 py-2" : "border border-gray-800 py-1"}>
+        <div
+          className={
+            modern
+              ? "overflow-hidden rounded-xl border border-slate-200 py-2"
+              : classic
+                ? "py-1"
+                : "border border-gray-800 py-1"
+          }
+        >
           {showTax ? total(t("print.taxable_value"), rupees(view.taxablePaise)) : null}
           {showTax ? taxHeads.map((h, n) => <div key={h}>{total(h, rupees(taxOf(view)[n]!))}</div>) : null}
           {view.roundOffPaise !== 0 ? total(t("pos.round_off"), rupees(view.roundOffPaise)) : null}
@@ -253,7 +287,7 @@ export function InvoiceDoc({ bill, view, shop, on, template, proforma }: Invoice
       <DeclarationBlock shop={shop} />
       <TermsBlock shop={shop} on={on} />
       {on.thankYou && !proforma ? <p className="text-center">{shop.profile?.receiptFooter || t("print.thank_you")}</p> : null}
-      {on.signature || on.seal ? <SignBlock shop={shop} on={on} buyer={!modern} /> : null}
+      {on.signature || on.seal ? <SignBlock shop={shop} on={on} buyer={grid} /> : null}
       {shop.settings.jurisdiction.trim() ? (
         <p className="text-center text-[11px] font-semibold uppercase">{shop.settings.jurisdiction}</p>
       ) : null}

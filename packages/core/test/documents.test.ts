@@ -46,7 +46,10 @@ describe("document settings", () => {
     expect(parseDocumentSettings("{not json")).toEqual(presetSettings("general"));
     const parsed = parseDocumentSettings(JSON.stringify({ paperWidth: 99, docs: { invoice: { template: "nope" } } }));
     expect(parsed.paperWidth).toBe(80);
-    expect(parsed.docs.invoice.template).toBe("grid");
+    expect(parsed.docs.invoice.template).toBe("classic");
+    const grid = parseDocumentSettings(JSON.stringify({ docs: { invoice: { template: "grid" }, proforma: { template: "grid" } } }));
+    expect(grid.docs.invoice.template).toBe("grid");
+    expect(grid.docs.proforma.template).toBe("grid");
   });
 
   it("keeps GST-required fields on for a GST invoice only", () => {

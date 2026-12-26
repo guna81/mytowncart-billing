@@ -21,6 +21,7 @@ import { getRepository, isLanServer } from "../lib/repository";
 import { useIsOwner } from "../lib/roles";
 import { confirmAction } from "../lib/shell";
 import { effectiveLowStockThreshold } from "../lib/stockAlerts";
+import { localIsoDate } from "../print/printTitle";
 import { useAppStore } from "../store/appStore";
 
 /** Small lazy-loaded item photo; a neutral placeholder when there is none. */
@@ -272,7 +273,7 @@ export function ItemsScreen() {
         stockMilli: i.stockMilli,
       })),
     );
-    downloadText("items.csv", csv);
+    downloadText(`items-${localIsoDate()}.csv`, csv);
   };
 
   return (

@@ -17,6 +17,7 @@ import { buildBillView } from "./billView";
 import { InvoiceDoc } from "./InvoiceTemplates";
 import { ChallanDoc, CreditNoteDoc, PaymentReceiptDoc } from "./OtherDocs";
 import type { Shop } from "./parts";
+import { printJobTitle } from "./printTitle";
 import { ReceiptDoc } from "./ReceiptDoc";
 
 function ZReportDoc({
@@ -191,17 +192,34 @@ export function PrintView() {
   }, [clearPrintJob]);
 
   useEffect(() => {
-    if (!showing) return;
+    if (!showing || !printJob) return;
+    const prevTitle = document.title;
+    const jobTitle = printJobTitle({
+      printJob,
+      bill,
+      creditNote,
+      zReportData,
+      customerName: customer?.name,
+    });
+    const restoreTitle = () => {
+      if (document.title === jobTitle) document.title = prevTitle;
+    };
+    const onAfterPrint = () => {
+      restoreTitle();
+      close();
+    };
     const timer = setTimeout(() => {
+      document.title = jobTitle;
       if (import.meta.env.DEV) console.info("[dev] window.print() called");
       window.print();
     }, 100);
-    window.addEventListener("afterprint", close);
+    window.addEventListener("afterprint", onAfterPrint);
     return () => {
       clearTimeout(timer);
-      window.removeEventListener("afterprint", close);
+      window.removeEventListener("afterprint", onAfterPrint);
+      restoreTitle();
     };
-  }, [showing, close]);
+  }, [showing, printJob, bill, creditNote, zReportData, customer, close]);
 
   if (!showing || !printJob) return null;
   if (!bill && !creditNote && !zReportData && !printJob.payment) return null;

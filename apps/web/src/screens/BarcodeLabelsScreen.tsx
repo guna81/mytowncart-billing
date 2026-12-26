@@ -6,6 +6,7 @@ import type { Item } from "@mytowncart-billing/storage";
 import { Button, PageHeader } from "../components/ui";
 import { t } from "../i18n";
 import { getRepository } from "../lib/repository";
+import { printWithTitle } from "../print/printTitle";
 import { useAppStore } from "../store/appStore";
 
 /**
@@ -85,7 +86,8 @@ export function BarcodeLabelsScreen() {
   const selectedItem = items.find((i) => i.id === selectedItemId);
 
   const handlePrint = () => {
-    window.print();
+    const suffix = selectedItem?.name ? `-${selectedItem.name}` : "";
+    printWithTitle(`Barcode-Labels${suffix}`);
   };
 
   return (

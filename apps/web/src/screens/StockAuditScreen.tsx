@@ -6,6 +6,7 @@ import { Badge, Button, Input, PageHeader } from "../components/ui";
 import { t } from "../i18n";
 import { getRepository } from "../lib/repository";
 import { effectiveLowStockThreshold } from "../lib/stockAlerts";
+import { localIsoDate, printWithTitle } from "../print/printTitle";
 import { useAppStore } from "../store/appStore";
 
 function downloadCsv(filename: string, content: string): void {
@@ -140,11 +141,11 @@ export function StockAuditScreen() {
       formatPaise(r.costPrice),
       formatPaise(r.estCostPaise),
     ]);
-    downloadCsv(`reorder-shopping-list-${new Date().toISOString().slice(0, 10)}.csv`, serializeCsv([header, ...rows]));
+    downloadCsv(`reorder-shopping-list-${localIsoDate()}.csv`, serializeCsv([header, ...rows]));
   };
 
   const handlePrintReorder = () => {
-    window.print();
+    printWithTitle(`Reorder-List-${localIsoDate()}`);
   };
 
   return (
