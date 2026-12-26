@@ -149,7 +149,9 @@ then swaps the photo folder; the previous data is kept at
      `backups-local/pre-restore-<ts>.db` (reusing the migration backup
      naming);
    - writes a temp file and renames it over the database (atomic), moving
-     `-wal`/`-shm` side files aside;
+     `-wal`/`-shm` side files aside, and clears `catalog.device` from
+     `app_settings` (hosted web restore does the same on `openSealed`) so a
+     restored copy on another device mints its own sync `device_id`;
    - returns the pre-restore path, which the UI shows;
    - the app asks the seller to restart.
 4. A backup made by a **newer** app (higher `schema_version`) is refused the
@@ -165,9 +167,30 @@ then swaps the photo folder; the previous data is kept at
 - Losing both the recovery key and the keychain entry makes backups
   unreadable. That is the point of the key; it is also why the panel insists
   on the written-down acknowledgement.
-- Cloud backup (M5) is out of scope and gated (zero-spend D12).
 - The browser dev build shows "backups need the desktop app" — it has no
-  filesystem access and no keychain.
+  filesystem access and no keychain. (The hosted web build and opt-in desktop
+  cloud backup are covered below.)
+
+## Cloud backups & quota (MyTownCart)
+
+Both the hosted web app (`HostedBackupPanel`) and desktop app
+(`DesktopCloudBackupSection`, opt-in) can upload client-side encrypted
+backups to the seller's connected MyTownCart account (`POST /api/v1/integrations/backups/`).
+
+- **Quota & retention display (`CloudBackupQuotaCard`):** Reads
+  `backup_used_bytes`, `backup_snapshot_count`, `backup_daily_days`,
+  `backup_max_total_bytes`, and Plus comparison limits from
+  `GET /api/v1/integrations/me/` and displays a storage progress bar, snapshot
+  count, and daily restore-point window inside both cloud backup panels.
+- **Free vs Plus:** Free accounts get standard cloud backup
+  retention; Plus raises retention to extended daily restore points
+  and higher total encrypted storage (with a 14-day post-expiry grace window on
+  the server). Free sellers see a non-blocking comparison callout linking to
+  `https://www.mytowncart.com/seller/billing`.
+- **Play Store compliance guard:** External upgrade links are gated behind
+  `canShowExternalBilling()` (`apps/web/src/lib/hosted/mode.ts`), which
+  returns `false` when `VITE_PLAY_STORE=1` is set on future Android Play Store
+  builds.
 
 ## Startup backup check
 

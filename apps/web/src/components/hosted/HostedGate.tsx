@@ -19,6 +19,7 @@ import {
   clearConnection,
   HOSTED_SIGNED_OUT_EVENT,
   loadConnection,
+  markMarketplaceSessionExpired,
 } from "../../lib/connection";
 import { setRepository } from "../../lib/repository";
 import { getConnector } from "../../lib/marketplace";
@@ -305,7 +306,9 @@ export function HostedGate({ children }: { children: ReactNode }) {
     if (isStale()) return;
     if (!stopSchedulerRef.current) {
       stopSchedulerRef.current = await startCloudBackupScheduler(persisted, () => {
-        void clearConnection().then(() => broadcastTabEvent({ type: "signed_out" }));
+        // Mark the session expired instead of clearing & force-reloading all
+        // tabs so an active POS checkout is never interrupted.
+        markMarketplaceSessionExpired();
       });
     }
     void requestPersistentStorage();

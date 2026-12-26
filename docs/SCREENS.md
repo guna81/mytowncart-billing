@@ -133,6 +133,11 @@ the user code and a link; approval on the website completes it.
 **Catalog tab** (linked):
 
 - **Account** — seller name, store status (approved / pending), disconnect.
+- **Plan & Billing** — shows current plan (`Free plan` or `Plus`),
+  expiry date, auto-renew indicator, expiring-soon warning banner, Plus
+  benefits summary, and a direct link to `https://www.mytowncart.com/seller/billing`
+  (also reachable by clicking the `Free` / `Plus` pill in the sidebar). External
+  billing links are hidden when `VITE_PLAY_STORE=1`.
 - **Category mapping** — one local category → one marketplace category.
 - **Publish** — review of ready vs blocked items (reason per item), then
   *Publish*. Blocked items and the reason list come from `planPublish`.
@@ -149,8 +154,11 @@ open. The browser build disables the button with an explanation.
 
 - **Shop profile:** name, phone, address, GSTIN, receipt footer, invoice
   prefix, low-stock threshold, GST-registered, prices include tax.
-- **Backup and restore:** see `BACKUP.md`. The browser build shows a note
-  that backups need the desktop app.
+- **Backup and restore:** see `BACKUP.md`. Both hosted cloud backup and
+  opt-in desktop cloud backup display a live storage quota bar, snapshot count,
+  daily restore points, and (for Free accounts) a Plus comparison
+  link. The plain browser dev build shows a note that local backups need the
+  desktop app.
 - **Pilot diagnostics:** off by default; enabling keeps an in-memory log of
   screens visited (ids collapsed) and errors (message only). *Show and copy
   report* produces the environment summary plus events, with recovery keys

@@ -146,7 +146,13 @@ export async function openSealed(ciphertext: Uint8Array, typedKey: string | Uint
     return { ok: false, error: err instanceof Error && err.message === "wrong_key" ? "wrong_key" : "corrupt" };
   }
   try {
-    return { ok: true, state: decodeMemoryState(await gunzip(plain)), key, createdAt };
+    const state = decodeMemoryState(await gunzip(plain));
+    // Clear device-local sync identity so restoring onto another browser/device
+    // mints its own device_id and never echo-suppresses the original device.
+    if (state.appSettings instanceof Map) {
+      state.appSettings.delete("catalog.device");
+    }
+    return { ok: true, state, key, createdAt };
   } catch {
     return { ok: false, error: "corrupt" };
   }

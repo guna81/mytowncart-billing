@@ -45,6 +45,10 @@ export interface MarketplaceProfile {
     backupRetention?: number;
     backupDailyDays?: number;
     backupMaxTotalBytes?: number;
+    backupUsedBytes?: number;
+    backupSnapshotCount?: number;
+    plusBackupDailyDays?: number;
+    plusBackupMaxTotalBytes?: number;
   };
   /** Server-enforced minimum app version; show "update required" if higher. */
   minBillingAppVersion: string;

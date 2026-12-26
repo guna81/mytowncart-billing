@@ -996,6 +996,41 @@ describe("runSync", () => {
     expect(item?.remoteHash).toBe("1200:5:1");
   });
 
+  it("batches stock pushes for distinct items while keeping per-item moves ordered", async () => {
+    const { repo, itemId: itemA } = await fixture();
+    const catId = (await repo.listCategories())[0]!.id;
+    const itemB = await repo.upsertItem({
+      name: "Marie Gold",
+      barcode: "",
+      categoryId: catId,
+      unitKind: "count",
+      pricePaise: 1500,
+      mrpPaise: 1500,
+      taxRateBp: 0,
+      openingStockMilli: 10_000,
+      isActive: true,
+    });
+    await repo.recordPublish(
+      [{ itemId: itemB, state: "live", remoteProductId: "p-2", remoteVariantId: "v-2", contentHash: null }],
+      new Map([[catId, "cat-1"]]),
+    );
+    await repo.adjustStock(itemA, -1000, "adjustment");
+    await repo.adjustStock(itemB, -2000, "adjustment");
+    await repo.adjustStock(itemA, -1000, "adjustment");
+
+    const pushes: StockPush[][] = [];
+    const outcome = await runSync(
+      { repo, connector: fakeConnector({ pushes }), now, isApproved: () => true },
+      { stockOnly: true },
+    );
+    expect(outcome.problems).toEqual([]);
+    expect(outcome.pushedMoves).toBe(3);
+    // Round 1 batches the first move of itemA + itemB together; Round 2 sends itemA's second move.
+    expect(pushes).toHaveLength(2);
+    expect(pushes[0]!.map((m) => m.externalId).sort()).toEqual([`itm_${itemA}`, `itm_${itemB}`]);
+    expect(pushes[1]!.map((m) => m.externalId)).toEqual([`itm_${itemA}`]);
+  });
+
   it("reads the MyTownCart-only products only when asked, and reports a failed read", async () => {
     const { repo } = await fixture();
     let reads = 0;

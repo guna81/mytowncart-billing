@@ -134,22 +134,30 @@ export async function publishCatalogItems(
   let results: UpsertResult[] = [];
   try {
     results = await connector.upsertItems(
-      plan.ready.map((r) => ({
-        externalId: r.externalId,
-        name: r.input.name.trim(),
-        pricePaise: r.input.pricePaise,
-        mrpPaise: r.input.mrpPaise,
-        stockUnits: stockUnitsOf(r.input.stockMilli) ?? 0,
-        barcode: r.input.barcode === "" ? null : r.input.barcode,
-        categoryId: r.input.marketplaceCategoryId as string,
-        isActive: r.input.isActive,
-        contentHash: r.hash,
-        description: r.input.description,
-        brand: r.input.brand,
-        customAttributes: r.input.customAttributes,
-        catalogEntryId: r.input.catalogEntryId,
-        ...groupOf(itemsToPublish.find((i) => i.id === r.input.id)),
-      })),
+      plan.ready.map((r) => {
+        const item = itemsToPublish.find((i) => i.id === r.input.id);
+        return {
+          externalId: r.externalId,
+          name: r.input.name.trim(),
+          pricePaise: r.input.pricePaise,
+          mrpPaise: r.input.mrpPaise,
+          stockUnits: stockUnitsOf(r.input.stockMilli) ?? 0,
+          barcode: r.input.barcode === "" ? null : r.input.barcode,
+          categoryId: r.input.marketplaceCategoryId as string,
+          ...(item?.remoteProductId
+            ? {
+                existingLink: { productId: item.remoteProductId, variantId: item.remoteVariantId },
+                clearDescription: r.input.description === "",
+              }
+            : { isActive: r.input.isActive }),
+          contentHash: r.hash,
+          description: r.input.description,
+          brand: r.input.brand,
+          customAttributes: r.input.customAttributes,
+          catalogEntryId: r.input.catalogEntryId,
+          ...groupOf(item),
+        };
+      }),
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

@@ -195,52 +195,79 @@ async function pushStock(
   bulkMax: number,
 ): Promise<void> {
   // A fixed cap prevents continuously arriving sales from extending this run.
-  for (let index = 0; index < bulkMax; index++) {
-    const claim = await repo.claimStockDelivery(now.toISOString(), new Date(now.getTime() + 120_000).toISOString());
-    if (!claim) break;
-    let move: StockPush;
-    try {
-      move = JSON.parse(claim.payloadJson) as StockPush;
-      if (!move || move.idempotencyKey !== claim.idempotencyKey ||
-          typeof move.externalId !== "string" || !Number.isSafeInteger(move.deltaUnits) ||
-          !["sale", "adjustment", "order_cancel"].includes(move.reason)) {
-        throw new Error("Invalid immutable stock delivery");
+  // Within each round we claim up to the remaining budget of eligible deliveries
+  // and send them in one batch. Because `claimStockDelivery` never returns a
+  // second pending move for an item whose earlier move isn't done yet, per-item
+  // ordering is strictly preserved while distinct items are batched together.
+  const nowIso = now.toISOString();
+  const leaseUntilIso = new Date(now.getTime() + 120_000).toISOString();
+  let totalProcessed = 0;
+  while (totalProcessed < bulkMax) {
+    const batch: { claim: Awaited<ReturnType<BillingRepository["claimStockDelivery"]>> & {}; move: StockPush }[] = [];
+    let claimedAny = false;
+    while (totalProcessed < bulkMax) {
+      const claim = await repo.claimStockDelivery(nowIso, leaseUntilIso);
+      if (!claim) break;
+      claimedAny = true;
+      totalProcessed++;
+      let move: StockPush;
+      try {
+        move = JSON.parse(claim.payloadJson) as StockPush;
+        if (!move || move.idempotencyKey !== claim.idempotencyKey ||
+            typeof move.externalId !== "string" || !Number.isSafeInteger(move.deltaUnits) ||
+            !["sale", "adjustment", "order_cancel"].includes(move.reason)) {
+          throw new Error("Invalid immutable stock delivery");
+        }
+      } catch (err) {
+        await repo.settleStockDelivery(claim.id, claim.claimToken, "quarantined", undefined, message(err));
+        outcome.problems.push(`stock push: ${message(err)}`);
+        continue;
       }
-    } catch (err) {
-      await repo.settleStockDelivery(claim.id, claim.claimToken, "quarantined", undefined, message(err));
-      outcome.problems.push(`stock push: ${message(err)}`);
+      batch.push({ claim, move });
+    }
+    if (batch.length === 0) {
+      if (!claimedAny) break;
       continue;
     }
-    let result;
+    let results;
     try {
-      const results = await connector.pushStock([move]);
-      result = results.find((entry) => entry.idempotencyKey === move.idempotencyKey);
+      results = await connector.pushStock(batch.map((entry) => entry.move));
     } catch (err) {
-      const attempts = Math.min(claim.attempts + 1, MAX_ATTEMPTS_WITH_BACKOFF);
-      const delay = Math.min(30_000 * 2 ** attempts, 30 * 60_000);
-      await repo.settleStockDelivery(claim.id, claim.claimToken, "retry", new Date(now.getTime() + delay).toISOString(), message(err));
-      outcome.problems.push(`stock push: ${message(err)}`);
+      const errMsg = message(err);
+      for (const { claim } of batch) {
+        const attempts = Math.min(claim.attempts + 1, MAX_ATTEMPTS_WITH_BACKOFF);
+        const delay = Math.min(30_000 * 2 ** attempts, 30 * 60_000);
+        await repo.settleStockDelivery(claim.id, claim.claimToken, "retry", new Date(now.getTime() + delay).toISOString(), errMsg);
+      }
+      outcome.problems.push(`stock push: ${errMsg}`);
       break;
     }
-    const definitive = result && (result.status === "applied" || result.status === "duplicate") && result.clamped === false;
-    const fenceError = !definitive && result?.status === "error" && (
-      result.error === "stale_generation_or_identity" ||
-      (result.error !== null && /stale_generation|epoch|bootstrap_required/i.test(result.error))
-    ) ? result.error : null;
-    if (fenceError !== null) {
-      const attempts = Math.min(claim.attempts + 1, MAX_ATTEMPTS_WITH_BACKOFF);
-      const delay = Math.min(30_000 * 2 ** attempts, 30 * 60_000);
-      await repo.setAppSetting("sync.stock_bootstrap_required", "true");
-      await repo.settleStockDelivery(claim.id, claim.claimToken, "retry", new Date(now.getTime() + delay).toISOString(), fenceError);
-      outcome.problems.push(`${move.externalId}: ${fenceError}`);
-      break;
+    const byKey = new Map(results.map((entry) => [entry.idempotencyKey, entry]));
+    let hitFenceError = false;
+    for (const { claim, move } of batch) {
+      const result = byKey.get(move.idempotencyKey);
+      const definitive = result && (result.status === "applied" || result.status === "duplicate") && result.clamped === false;
+      const fenceError = !definitive && result?.status === "error" && (
+        result.error === "stale_generation_or_identity" ||
+        (result.error !== null && /stale_generation|epoch|bootstrap_required/i.test(result.error))
+      ) ? result.error : null;
+      if (fenceError !== null) {
+        const attempts = Math.min(claim.attempts + 1, MAX_ATTEMPTS_WITH_BACKOFF);
+        const delay = Math.min(30_000 * 2 ** attempts, 30 * 60_000);
+        await repo.setAppSetting("sync.stock_bootstrap_required", "true");
+        await repo.settleStockDelivery(claim.id, claim.claimToken, "retry", new Date(now.getTime() + delay).toISOString(), fenceError);
+        outcome.problems.push(`${move.externalId}: ${fenceError}`);
+        hitFenceError = true;
+        continue;
+      }
+      const detail = definitive ? undefined : result?.error ?? "Stock result is missing, rejected, clamped or unknown; review stock reconciliation";
+      // A local settlement error is not a network retry: leave the exact claim
+      // recoverable and do not acknowledge any other source for this item.
+      await repo.settleStockDelivery(claim.id, claim.claimToken, definitive ? "done" : "quarantined", undefined, detail);
+      if (definitive) outcome.pushedMoves++;
+      else outcome.problems.push(`${move.externalId}: ${detail}`);
     }
-    const detail = definitive ? undefined : result?.error ?? "Stock result is missing, rejected, clamped or unknown; review stock reconciliation";
-    // A local settlement error is not a network retry: leave the exact claim
-    // recoverable and do not acknowledge any other source for this item.
-    await repo.settleStockDelivery(claim.id, claim.claimToken, definitive ? "done" : "quarantined", undefined, detail);
-    if (definitive) outcome.pushedMoves++;
-    else outcome.problems.push(`${move.externalId}: ${detail}`);
+    if (hitFenceError) break;
   }
 }
 
@@ -438,6 +465,7 @@ async function sendBillingEdits(
     brand: entry.input.brand,
     customAttributes: entry.input.customAttributes,
     catalogEntryId: entry.input.catalogEntryId,
+    ...groupOf(item),
   })));
   const byExternal = new Map(results.map((r) => [r.externalId, r]));
   const done: { item: Item; result: (typeof results)[number]; hash: string; externalId: string }[] = [];
@@ -894,7 +922,9 @@ async function pullFromRemote(
   const describedAs = new Map<number, string>();
   // Billing-only or not-yet-sent edits keep Billing's name, price and description.
   const billingEdits = await loadBillingEdits(repo);
+  const snapshotById = new Map<number, Item>();
   for (const item of await repo.listItems({ activeOnly: false })) {
+    snapshotById.set(item.id, item);
     const r =
       byExternal.get(externalIdOf(item.id, item.marketplaceExternalId)) ??
       (item.remoteProductId === null ? undefined : byExternal.get(item.remoteProductId));
@@ -943,40 +973,61 @@ async function pullFromRemote(
       renamedTo.set(item.id, nameNow);
     }
   }
-  for (const item of renames) {
-    await repo.upsertItem({
-      id: item.id,
-      name: renamedTo.get(item.id) ?? item.name,
-      barcode: item.barcode,
-      categoryId: item.categoryId,
-      unitKind: item.unitKind,
-      pricePaise: item.pricePaise,
-      mrpPaise: item.mrpPaise,
-      taxRateBp: item.taxRateBp,
-      openingStockMilli: 0,
-      isActive: item.isActive,
-      hsnCode: item.hsnCode,
-      costPricePaise: item.costPricePaise,
-      description: item.description,
-      brand: item.brand,
-      customAttributes: item.customAttributes,
-      catalogEntryId: item.catalogEntryId,
-      variantGroup: item.variantGroup,
-      variantOptions: item.variantOptions,
+  if (renames.length > 0 || priceFixes.length > 0) {
+    const latestEdits = await loadBillingEdits(repo);
+    const latestById = new Map((await repo.listItems({ activeOnly: false })).map((i) => [i.id, i]));
+    let appliedRenames = 0;
+    for (const item of renames) {
+      if (latestEdits[String(item.id)] !== undefined) continue;
+      const latest = latestById.get(item.id);
+      // Skip if the item was deleted or edited locally while remote sync was in flight.
+      if (!latest || latest.name !== item.name) continue;
+      await repo.upsertItem({
+        id: latest.id,
+        name: renamedTo.get(item.id) ?? latest.name,
+        barcode: latest.barcode,
+        categoryId: latest.categoryId,
+        unitKind: latest.unitKind,
+        pricePaise: latest.pricePaise,
+        mrpPaise: latest.mrpPaise,
+        taxRateBp: latest.taxRateBp,
+        openingStockMilli: 0,
+        isActive: latest.isActive,
+        hsnCode: latest.hsnCode,
+        costPricePaise: latest.costPricePaise,
+        description: latest.description,
+        brand: latest.brand,
+        customAttributes: latest.customAttributes,
+        catalogEntryId: latest.catalogEntryId,
+        variantGroup: latest.variantGroup,
+        variantOptions: latest.variantOptions,
+      });
+      appliedRenames++;
+    }
+    const safePriceFixes = priceFixes.filter((fix) => {
+      if (latestEdits[String(fix.itemId)] !== undefined) return false;
+      const snapshot = snapshotById.get(fix.itemId);
+      const latest = latestById.get(fix.itemId);
+      return Boolean(latest && snapshot && latest.pricePaise === snapshot.pricePaise);
     });
+    if (safePriceFixes.length > 0) {
+      await repo.applyReconcileFixes(safePriceFixes);
+      outcome.pulledPrices = safePriceFixes.length;
+    }
+    if (appliedRenames > 0) outcome.pulledNames = appliedRenames;
   }
-  if (priceFixes.length > 0) {
-    await repo.applyReconcileFixes(priceFixes);
-    outcome.pulledPrices = priceFixes.length;
-  }
-  if (renames.length > 0) outcome.pulledNames = renames.length;
 
-  // Pull descriptions (rich-text HTML, as stored on MyTownCart). A name rename
-  // above wrote the whole item, so re-read to avoid overwriting it.
+  // Pull descriptions (rich-text HTML, as stored on MyTownCart). Re-read both
+  // items and billingEdits so a concurrent local edit is never overwritten.
   if (describedAs.size > 0) {
+    const latestEdits = await loadBillingEdits(repo);
+    let appliedDescriptions = 0;
     for (const item of await repo.listItems({ activeOnly: false })) {
       const html = describedAs.get(item.id);
       if (html === undefined) continue;
+      if (latestEdits[String(item.id)] !== undefined) continue;
+      const snapshot = snapshotById.get(item.id);
+      if (snapshot && (item.description ?? "") !== (snapshot.description ?? "")) continue;
       await repo.upsertItem({
         id: item.id,
         name: item.name,
@@ -997,8 +1048,9 @@ async function pullFromRemote(
         variantGroup: item.variantGroup,
         variantOptions: item.variantOptions,
       });
+      appliedDescriptions++;
     }
-    outcome.pulledDescriptions = describedAs.size;
+    if (appliedDescriptions > 0) outcome.pulledDescriptions = appliedDescriptions;
   }
   if (remote.some((r) => r.description !== undefined)) await saveDescBaseline(repo, nextBaseline);
 }

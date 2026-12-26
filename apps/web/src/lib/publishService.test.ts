@@ -90,6 +90,26 @@ describe("publishService", () => {
     expect(updated.publishState).toBe("live");
     expect(updated.remoteProductId).toBe("prod-123");
     expect(updated.contentHash).not.toBeNull();
+
+    // Re-publishing an already-linked item sends existingLink so cleared fields propagate.
+    let sentExistingLink: PublishItem["existingLink"] | undefined;
+    const updateConnector = mockConnector({
+      upsertItems: (pItems) => {
+        sentExistingLink = pItems[0]?.existingLink;
+        return Promise.resolve([
+          {
+            externalId: pItems[0]!.externalId,
+            productId: "prod-123",
+            variantId: "var-123",
+            status: "updated",
+            visible: true,
+            error: null,
+          },
+        ]);
+      },
+    });
+    await publishCatalogItems(repo, updateConnector, [updated], false);
+    expect(sentExistingLink).toEqual({ productId: "prod-123", variantId: "var-123" });
   });
 
   it("handles blocked items (e.g. unmapped category)", async () => {
