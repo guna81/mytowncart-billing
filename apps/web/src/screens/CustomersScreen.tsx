@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router-dom";
 import { formatPaise, parsePaise } from "@mytowncart-billing/core";
 import type { Customer, CustomerLedgerSummary } from "@mytowncart-billing/storage";
 import { t } from "../i18n";
@@ -141,9 +142,11 @@ function ReceivePaymentDialog({
 function CustomerLedgerDialog({
   customer,
   onClose,
+  onPaymentRecorded,
 }: {
   customer: Customer;
   onClose(): void;
+  onPaymentRecorded?: () => void;
 }) {
   const [ledger, setLedger] = useState<CustomerLedgerSummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -300,6 +303,7 @@ function CustomerLedgerDialog({
             setReceiveOpen(false);
             setNotice(t("customers.payment_recorded"));
             setVersion((v) => v + 1);
+            onPaymentRecorded?.();
           }}
         />
       ) : null}
@@ -308,8 +312,12 @@ function CustomerLedgerDialog({
 }
 
 export function CustomersScreen() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const dataVersion = useAppStore((s) => s.dataVersion);
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [balances, setBalances] = useState<Record<number, number>>({});
   const [search, setSearch] = useState("");
+  const [pendingOnly, setPendingOnly] = useState(() => searchParams.get("pending") === "1");
   const [editingCustomer, setEditingCustomer] = useState<Customer | null | "new">(null);
   const [ledgerCustomer, setLedgerCustomer] = useState<Customer | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -317,15 +325,43 @@ export function CustomersScreen() {
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
+    setPendingOnly(searchParams.get("pending") === "1");
+  }, [searchParams]);
+
+  const setPendingFilter = (next: boolean) => {
+    setPendingOnly(next);
+    if (next) {
+      setSearchParams({ pending: "1" }, { replace: true });
+    } else {
+      setSearchParams({}, { replace: true });
+    }
+  };
+
+  useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const rows = await getRepository().listCustomers(search || undefined);
-      if (!cancelled) setCustomers(rows);
+      const repo = getRepository();
+      const [rows, owedMap] = await Promise.all([
+        repo.listCustomers(search || undefined),
+        repo.getCustomerOutstandingBalances(),
+      ]);
+      if (!cancelled) {
+        setCustomers(rows);
+        setBalances(owedMap);
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [search, version]);
+  }, [search, version, dataVersion]);
+
+  const totalPendingPaise = Object.values(balances).reduce((s, v) => s + (v > 0 ? v : 0), 0);
+  const pendingCount = Object.values(balances).filter((v) => v > 0).length;
+  const visibleCustomers = pendingOnly
+    ? customers
+        .filter((c) => (balances[c.id] ?? 0) > 0)
+        .sort((a, b) => (balances[b.id] ?? 0) - (balances[a.id] ?? 0))
+    : customers;
 
   const onDelete = async (c: Customer) => {
     if (!await confirmAction(t("customers.delete_confirm", { name: c.name }))) return;
@@ -362,27 +398,79 @@ export function CustomersScreen() {
         <div className="mb-3 rounded bg-red-50 p-2.5 text-sm text-red-700">{errorNotice}</div>
       ) : null}
 
-      <input
-        className="mb-4 w-full max-w-sm rounded-lg border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-        placeholder={t("customers.search_ph")}
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-      />
-
-      {customers.length === 0 ? (
-        <EmptyState
-          title={t("customers.empty")}
-          hint={t("customers.empty_hint")}
-          action={
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            className="w-full sm:w-72 rounded-lg border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            placeholder={t("customers.search_ph")}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5 text-xs font-semibold">
             <button
               type="button"
-              className="rounded-md bg-blue-600 px-3.5 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-700"
-              onClick={() => setEditingCustomer("new")}
+              data-testid="customers-filter-all"
+              onClick={() => setPendingFilter(false)}
+              className={`rounded-md px-3 py-1.5 transition-colors ${
+                !pendingOnly
+                  ? "bg-white text-blue-700 shadow-2xs ring-1 ring-gray-200"
+                  : "text-gray-600 hover:text-gray-900"
+              }`}
             >
-              {t("customers.add")}
+              {t("customers.filter.all")}
             </button>
-          }
-        />
+            <button
+              type="button"
+              data-testid="customers-filter-pending"
+              onClick={() => setPendingFilter(true)}
+              className={`rounded-md px-3 py-1.5 transition-colors ${
+                pendingOnly
+                  ? "bg-white text-amber-700 shadow-2xs ring-1 ring-gray-200"
+                  : "text-gray-600 hover:text-gray-900"
+              }`}
+            >
+              {t("customers.filter.pending")}
+              {pendingCount > 0 ? (
+                <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-800">
+                  {pendingCount}
+                </span>
+              ) : null}
+            </button>
+          </div>
+        </div>
+
+        {totalPendingPaise > 0 ? (
+          <div
+            data-testid="customers-total-pending"
+            className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-sm"
+          >
+            <span className="text-xs font-medium text-amber-800">{t("customers.total_pending")}: </span>
+            <span className="font-mono font-bold text-amber-900">₹{formatPaise(totalPendingPaise)}</span>
+          </div>
+        ) : null}
+      </div>
+
+      {visibleCustomers.length === 0 ? (
+        pendingOnly ? (
+          <EmptyState
+            title={t("customers.pending_empty")}
+            hint={t("customers.empty_hint")}
+          />
+        ) : (
+          <EmptyState
+            title={t("customers.empty")}
+            hint={t("customers.empty_hint")}
+            action={
+              <button
+                type="button"
+                className="rounded-md bg-blue-600 px-3.5 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-700"
+                onClick={() => setEditingCustomer("new")}
+              >
+                {t("customers.add")}
+              </button>
+            }
+          />
+        )
       ) : (
         <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
           <table className="w-full text-sm">
@@ -391,12 +479,15 @@ export function CustomersScreen() {
                 <th className="px-3 py-2.5">{t("common.name")}</th>
                 <th className="px-3 py-2.5">{t("common.phone")}</th>
                 <th className="px-3 py-2.5">{t("customers.gstin")}</th>
+                <th className="px-3 py-2.5 text-right">{t("customers.outstanding_balance")}</th>
                 <th className="px-3 py-2.5 text-right">Loyalty Points</th>
                 <th className="px-3 py-2.5 text-right">{t("common.actions")}</th>
               </tr>
             </thead>
           <tbody>
-            {customers.map((c) => (
+            {visibleCustomers.map((c) => {
+              const owed = balances[c.id] ?? 0;
+              return (
               <tr
                 key={c.id}
                 data-testid={`customer-row-${c.id}`}
@@ -406,6 +497,14 @@ export function CustomersScreen() {
                 <td className="px-3 py-2 text-gray-600">{c.phone || "—"}</td>
                 <td className="px-3 py-2 font-mono text-xs text-gray-500">
                   {c.gstin || "—"}
+                </td>
+                <td
+                  className={`px-3 py-2 text-right font-mono font-semibold ${
+                    owed > 0 ? "text-amber-700" : "text-gray-400 font-normal"
+                  }`}
+                  data-testid={`customer-balance-${c.id}`}
+                >
+                  {owed > 0 ? `₹${formatPaise(owed)}` : "—"}
                 </td>
                 <td className="px-3 py-2 text-right font-mono font-medium text-purple-700" data-testid={`customer-loyalty-${c.id}`}>
                   {c.loyaltyPoints ?? 0} pts
@@ -439,7 +538,8 @@ export function CustomersScreen() {
                   </div>
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
         </div>
@@ -460,6 +560,7 @@ export function CustomersScreen() {
         <CustomerLedgerDialog
           customer={ledgerCustomer}
           onClose={() => setLedgerCustomer(null)}
+          onPaymentRecorded={() => setVersion((v) => v + 1)}
         />
       ) : null}
     </div>

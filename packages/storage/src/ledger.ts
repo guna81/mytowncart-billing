@@ -104,6 +104,68 @@ export function buildCustomerLedger(
   };
 }
 
+export interface CustomerBalanceBill {
+  id: number;
+  customerId: number;
+  creditPaise: number;
+}
+
+export interface CustomerBalancePayment {
+  customerId: number;
+  amountPaise: number;
+}
+
+export interface CustomerBalanceCreditNote {
+  id: number;
+  billId: number;
+  totalPaise: number;
+}
+
+/**
+ * Compute outstanding balance (in paise) per customer across all customers in
+ * one pass, using the exact same rules as `buildCustomerLedger`:
+ *   owed = sum(active bill credit) - sum(customer payments) - sum(credit notes
+ *   applied to each credit bill, capped at that bill's remaining credit).
+ *
+ * Only customers with a non-zero balance (or present in the inputs) are keyed;
+ * callers should default missing customerIds to 0.
+ */
+export function computeCustomerBalances(
+  bills: readonly CustomerBalanceBill[],
+  payments: readonly CustomerBalancePayment[],
+  creditNotes: readonly CustomerBalanceCreditNote[],
+): Record<number, number> {
+  const balances: Record<number, number> = {};
+  const billOwner = new Map<number, number>();
+  const creditLeft = new Map<number, number>();
+
+  for (const b of bills) {
+    if (b.creditPaise <= 0) continue;
+    balances[b.customerId] = (balances[b.customerId] ?? 0) + b.creditPaise;
+    billOwner.set(b.id, b.customerId);
+    creditLeft.set(b.id, b.creditPaise);
+  }
+
+  for (const p of payments) {
+    if (p.amountPaise <= 0) continue;
+    balances[p.customerId] = (balances[p.customerId] ?? 0) - p.amountPaise;
+  }
+
+  for (const n of [...creditNotes].sort((a, b) => a.id - b.id)) {
+    const left = creditLeft.get(n.billId);
+    if (left === undefined || left <= 0) continue;
+    const applied = Math.min(left, n.totalPaise);
+    if (applied <= 0) continue;
+    creditLeft.set(n.billId, left - applied);
+    const owner = billOwner.get(n.billId);
+    if (owner !== undefined) {
+      balances[owner] = (balances[owner] ?? 0) - applied;
+    }
+  }
+
+  return balances;
+}
+
 export interface RefundBill {
   id: number;
   totalPaise: number;

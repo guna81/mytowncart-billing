@@ -292,6 +292,8 @@ export interface BillSummary {
   subtotalPaise: number;
   taxPaise: number;
   totalPaise: number;
+  /** Sum of `credit` payments on this bill (0 for fully paid bills). */
+  creditPaise?: number;
   discountPaise: number;
   roundOffPaise: number;
   notes: string;
