@@ -15,6 +15,7 @@ export function BillsScreen() {
   const dataVersion = useAppStore((s) => s.dataVersion);
   const [bills, setBills] = useState<BillSummary[]>([]);
   const [search, setSearch] = useState("");
+  const [creditOnly, setCreditOnly] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -27,19 +28,57 @@ export function BillsScreen() {
     };
   }, [search, dataVersion]);
 
+  const visibleBills = creditOnly
+    ? bills.filter((b) => b.status === "active" && (b.creditPaise ?? 0) > 0)
+    : bills;
+  const creditBillCount = bills.filter((b) => b.status === "active" && (b.creditPaise ?? 0) > 0).length;
+
   return (
     <div>
       <PageHeader title={t("bills.title")} />
 
-      <input
-        className="mb-4 w-full max-w-sm rounded-lg border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-        placeholder={t("bills.search_ph")}
-        data-testid="bills-search"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-      />
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <input
+          className="w-full sm:w-72 rounded-lg border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+          placeholder={t("bills.search_ph")}
+          data-testid="bills-search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5 text-xs font-semibold">
+          <button
+            type="button"
+            data-testid="bills-filter-all"
+            onClick={() => setCreditOnly(false)}
+            className={`rounded-md px-3 py-1.5 transition-colors ${
+              !creditOnly
+                ? "bg-white text-blue-700 shadow-2xs ring-1 ring-gray-200"
+                : "text-gray-600 hover:text-gray-900"
+            }`}
+          >
+            {t("bills.filter.all")}
+          </button>
+          <button
+            type="button"
+            data-testid="bills-filter-credit"
+            onClick={() => setCreditOnly(true)}
+            className={`rounded-md px-3 py-1.5 transition-colors ${
+              creditOnly
+                ? "bg-white text-amber-700 shadow-2xs ring-1 ring-gray-200"
+                : "text-gray-600 hover:text-gray-900"
+            }`}
+          >
+            {t("bills.filter.credit")}
+            {creditBillCount > 0 ? (
+              <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-800">
+                {creditBillCount}
+              </span>
+            ) : null}
+          </button>
+        </div>
+      </div>
 
-      {bills.length === 0 ? (
+      {visibleBills.length === 0 ? (
         <EmptyState
           title={t("bills.empty")}
           hint={t("bills.empty_hint")}
@@ -66,7 +105,11 @@ export function BillsScreen() {
               </tr>
             </thead>
             <tbody>
-              {bills.map((b) => (
+              {visibleBills.map((b) => {
+                const creditPaise = b.creditPaise ?? 0;
+                const isPartial = b.status === "active" && creditPaise > 0 && creditPaise < b.totalPaise;
+                const isFullCredit = b.status === "active" && creditPaise >= b.totalPaise && b.totalPaise > 0;
+                return (
                 <tr
                   key={b.id}
                   onClick={() => navigate(`/bills/${b.id}`)}
@@ -84,15 +127,32 @@ export function BillsScreen() {
                   <td className="px-3 py-2.5 text-gray-700">{formatDate(b.createdAt)}</td>
                   <td className="px-3 py-2.5 text-gray-700">{b.customerName ?? "—"}</td>
                   <td className="px-3 py-2.5">
-                    <span
-                      className={
-                        b.status === "void"
-                          ? "rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-700"
-                          : "rounded bg-green-100 px-1.5 py-0.5 text-xs font-medium text-green-700"
-                      }
-                    >
-                      {t(`bills.status.${b.status}` as I18nKey)}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={
+                          b.status === "void"
+                            ? "rounded bg-red-100 px-1.5 py-0.5 text-xs font-medium text-red-700"
+                            : "rounded bg-green-100 px-1.5 py-0.5 text-xs font-medium text-green-700"
+                        }
+                      >
+                        {t(`bills.status.${b.status}` as I18nKey)}
+                      </span>
+                      {isPartial ? (
+                        <span
+                          data-testid={`bill-credit-badge-${b.number}`}
+                          className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800"
+                        >
+                          {t("bills.payment.partial")} · {t("bills.payment.credit_amount", { amount: formatPaise(creditPaise) })}
+                        </span>
+                      ) : isFullCredit ? (
+                        <span
+                          data-testid={`bill-credit-badge-${b.number}`}
+                          className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800"
+                        >
+                          {t("bills.payment.credit")}
+                        </span>
+                      ) : null}
+                    </div>
                   </td>
                   <td className="px-3 py-2.5 text-right font-semibold text-gray-900">
                     ₹{formatPaise(b.totalPaise)}
@@ -107,7 +167,8 @@ export function BillsScreen() {
                     </Link>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

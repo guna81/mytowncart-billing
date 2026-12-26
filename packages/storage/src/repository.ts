@@ -163,6 +163,8 @@ export interface BillingRepository {
   recordCustomerPayment(input: CustomerPaymentInput): Promise<number>;
   listCustomerPayments(customerId: number): Promise<CustomerPayment[]>;
   getCustomerLedger(customerId: number): Promise<CustomerLedgerSummary>;
+  /** Outstanding credit balance in paise keyed by customerId (missing = 0). */
+  getCustomerOutstandingBalances(): Promise<Record<number, number>>;
 
   /** Allocates the invoice number and persists bill+lines+payments+stock atomically. */
   createBill(bill: NewBillPayload): Promise<CreatedBill>;

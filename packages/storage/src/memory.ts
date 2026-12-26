@@ -9,7 +9,12 @@
 
 import { externalIdOf, formatInvoiceNumber, localIsoTimestamp, sortBatchesFifo, type ReportBill } from "@mytowncart-billing/core";
 import { setSessionToken } from "./session";
-import { buildCustomerLedger, creditNoteCashRefunds, type LedgerBill } from "./ledger";
+import {
+  buildCustomerLedger,
+  computeCustomerBalances,
+  creditNoteCashRefunds,
+  type LedgerBill,
+} from "./ledger";
 import type {
   BillingRepository,
   BillFilter,
@@ -530,6 +535,18 @@ export class MemoryRepository implements BillingRepository {
     return buildCustomerLedger(customer, bills, await this.listCustomerPayments(customerId), notes);
   }
 
+  async getCustomerOutstandingBalances(): Promise<Record<number, number>> {
+    const creditBills = [...this.bills.values()]
+      .filter((b) => b.status === "active" && b.customerId !== null)
+      .map((b) => ({
+        id: b.id,
+        customerId: b.customerId!,
+        creditPaise: b.payments.filter((p) => p.mode === "credit").reduce((s, p) => s + p.amountPaise, 0),
+      }))
+      .filter((b) => b.creditPaise > 0);
+    return computeCustomerBalances(creditBills, this.customerPayments, [...this.creditNotes.values()]);
+  }
+
   private recordMovement(
     itemId: number,
     deltaMilli: number,
@@ -695,7 +712,10 @@ export class MemoryRepository implements BillingRepository {
     if (filter?.to) rows = rows.filter((b) => b.createdAt <= filter.to!);
     return rows
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id - a.id)
-      .map(({ lines: _l, payments: _p, ...summary }) => summary);
+      .map(({ lines: _l, payments, ...summary }) => ({
+        ...summary,
+        creditPaise: payments.filter((p) => p.mode === "credit").reduce((s, p) => s + p.amountPaise, 0),
+      }));
   }
 
   async getBill(id: number): Promise<BillDetail | null> {

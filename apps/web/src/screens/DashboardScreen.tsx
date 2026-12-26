@@ -13,7 +13,7 @@ import {
   type ReportBill,
 } from "@mytowncart-billing/core";
 import { BACKUP_SETTINGS_KEY, parseBackupSettings } from "@mytowncart-billing/backup";
-import type { Item } from "@mytowncart-billing/storage";
+import type { Customer, Item } from "@mytowncart-billing/storage";
 import { HourlyHeatmap } from "../components/charts/HourlyHeatmap";
 import { PaymentModePieChart } from "../components/charts/PaymentModePieChart";
 import { PageHeader } from "../components/ui";
@@ -28,6 +28,7 @@ export function DashboardScreen() {
   const [loading, setLoading] = useState(true);
   const [bills, setBills] = useState<ReportBill[]>([]);
   const [lowStockItems, setLowStockItems] = useState<Item[]>([]);
+  const [pendingCustomers, setPendingCustomers] = useState<{ customer: Customer; balancePaise: number }[]>([]);
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
 
   useEffect(() => {
@@ -36,16 +37,24 @@ export function DashboardScreen() {
       const repo = getRepository();
       const today = isoDateOf(new Date());
 
-      const [reportBills, allItems, backupRaw] = await Promise.all([
+      const [reportBills, allItems, backupRaw, customers, balances] = await Promise.all([
         repo.getBillsReportData({ from: `${today}T00:00:00`, to: `${today}T23:59:59.999` }),
         repo.listItems({ activeOnly: true }),
         repo.getAppSetting(BACKUP_SETTINGS_KEY),
+        repo.listCustomers(),
+        repo.getCustomerOutstandingBalances(),
       ]);
 
       if (!cancelled) {
         setBills(reportBills);
         const threshold = effectiveLowStockThreshold(profile);
         setLowStockItems(threshold === 0 ? [] : allItems.filter((i) => isLowStock(i.stockMilli, threshold)));
+        setPendingCustomers(
+          customers
+            .map((customer) => ({ customer, balancePaise: balances[customer.id] ?? 0 }))
+            .filter((entry) => entry.balancePaise > 0)
+            .sort((a, b) => b.balancePaise - a.balancePaise),
+        );
         const backupSettings = parseBackupSettings(backupRaw);
         setLastBackupAt(backupSettings?.lastSuccessAt ?? null);
         setLoading(false);
@@ -69,6 +78,8 @@ export function DashboardScreen() {
       .reduce((m, p) => m + p.amountPaise, 0);
     return s + credit;
   }, 0);
+
+  const totalPendingDuesPaise = pendingCustomers.reduce((s, entry) => s + entry.balancePaise, 0);
 
   // Payment mode breakdown
   const aggregatedModes = aggregateSalesByPaymentMode(bills);
@@ -255,8 +266,50 @@ export function DashboardScreen() {
         <HourlyHeatmap buckets={hourlyBuckets} height={120} />
       </div>
 
-      {/* Bottom Row: Low Stock Alerts & Backup Health */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      {/* Bottom Row: Pending Dues, Low Stock Alerts & Backup Health */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        {/* Pending Customer Dues */}
+        <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm" data-testid="dashboard-pending-dues">
+          <div className="flex items-center justify-between mb-2">
+            <h2 className="text-sm font-bold text-gray-800">{t("dashboard.pending_dues")}</h2>
+            <Link to="/customers?pending=1" className="text-xs text-blue-600 hover:underline">
+              {t("dashboard.pending_dues_view_all")} →
+            </Link>
+          </div>
+          {pendingCustomers.length === 0 ? (
+            <p className="py-6 text-center text-xs text-green-700 bg-green-50 rounded">
+              ✓ {t("dashboard.pending_dues_none")}
+            </p>
+          ) : (
+            <>
+              <div className="mb-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2">
+                <p
+                  data-testid="dashboard-pending-dues-total"
+                  className="text-xl font-bold font-mono text-amber-800"
+                >
+                  ₹{formatPaise(totalPendingDuesPaise)}
+                </p>
+                <p className="text-xs text-amber-700">
+                  {t("dashboard.pending_dues_count", { count: pendingCustomers.length })}
+                </p>
+              </div>
+              <div className="max-h-40 overflow-y-auto divide-y divide-gray-100 text-xs">
+                {pendingCustomers.slice(0, 5).map(({ customer, balancePaise }) => (
+                  <div key={customer.id} className="py-2 flex items-center justify-between">
+                    <div>
+                      <p className="font-medium text-gray-800">{customer.name}</p>
+                      <p className="text-gray-600 font-mono text-xs">{customer.phone || "—"}</p>
+                    </div>
+                    <span className="rounded bg-amber-50 px-2 py-0.5 font-mono font-bold text-amber-700">
+                      ₹{formatPaise(balancePaise)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+
         {/* Low Stock Alerts */}
         <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm" data-testid="dashboard-low-stock">
           <div className="flex items-center justify-between mb-3">

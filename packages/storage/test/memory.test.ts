@@ -666,6 +666,95 @@ describe("customer credit ledger and report batching", () => {
     expect(ledger.entries[1]!.balancePaise).toBe(3000);
   });
 
+  it("computes batch customer outstanding balances and bill credit amounts", async () => {
+    const itemId = await makeItem({ pricePaise: 10000 });
+    const c1 = await repo.upsertCustomer({ name: "Ravi", phone: "9000000001" });
+    const c2 = await repo.upsertCustomer({ name: "Meena", phone: "9000000002" });
+    const c3 = await repo.upsertCustomer({ name: "Cash Only", phone: "9000000003" });
+
+    // c1: partial split bill (₹60 cash + ₹40 credit)
+    const partialBill = await repo.createBill({
+      fy: "2026-27",
+      prefix: "INV-",
+      customerId: c1,
+      subtotalPaise: 10000,
+      taxPaise: 0,
+      totalPaise: 10000,
+      createdAt: "2026-11-06T10:00:00Z",
+      lines: [{ itemId, nameSnapshot: "Item", qtyMilli: 1000, unitPricePaise: 10000, taxRateBp: 0, taxPaise: 0, totalPaise: 10000 }],
+      payments: [
+        { mode: "cash", amountPaise: 6000 },
+        { mode: "credit", amountPaise: 4000 },
+      ],
+    });
+
+    // c2: full credit bill (₹100 credit) + voided credit bill (should be ignored)
+    const creditBill = await repo.createBill({
+      fy: "2026-27",
+      prefix: "INV-",
+      customerId: c2,
+      subtotalPaise: 10000,
+      taxPaise: 0,
+      totalPaise: 10000,
+      createdAt: "2026-11-06T10:05:00Z",
+      lines: [{ itemId, nameSnapshot: "Item", qtyMilli: 1000, unitPricePaise: 10000, taxRateBp: 0, taxPaise: 0, totalPaise: 10000 }],
+      payments: [{ mode: "credit", amountPaise: 10000 }],
+    });
+    const voidedBill = await repo.createBill({
+      fy: "2026-27",
+      prefix: "INV-",
+      customerId: c2,
+      subtotalPaise: 10000,
+      taxPaise: 0,
+      totalPaise: 10000,
+      createdAt: "2026-11-06T10:06:00Z",
+      lines: [{ itemId, nameSnapshot: "Item", qtyMilli: 1000, unitPricePaise: 10000, taxRateBp: 0, taxPaise: 0, totalPaise: 10000 }],
+      payments: [{ mode: "credit", amountPaise: 10000 }],
+    });
+    await repo.voidBill(voidedBill.billId, "mistake");
+
+    // c3: cash only bill
+    await repo.createBill({
+      fy: "2026-27",
+      prefix: "INV-",
+      customerId: c3,
+      subtotalPaise: 10000,
+      taxPaise: 0,
+      totalPaise: 10000,
+      createdAt: "2026-11-06T10:10:00Z",
+      lines: [{ itemId, nameSnapshot: "Item", qtyMilli: 1000, unitPricePaise: 10000, taxRateBp: 0, taxPaise: 0, totalPaise: 10000 }],
+      payments: [{ mode: "cash", amountPaise: 10000 }],
+    });
+
+    // Record partial payment for c2 (₹30) and credit note on c2's bill (₹25)
+    await repo.recordCustomerPayment({
+      customerId: c2,
+      amountPaise: 3000,
+      mode: "upi",
+      createdAt: "2026-11-06T11:00:00Z",
+    });
+    await repo.createCreditNote({
+      billId: creditBill.billId,
+      reason: "Damaged item",
+      createdAt: "2026-11-06T12:00:00Z",
+      lines: [{ itemId, nameSnapshot: "Item", qtyMilli: 250, unitPricePaise: 10000, taxRateBp: 0, taxPaise: 0, totalPaise: 2500 }],
+    });
+
+    const balances = await repo.getCustomerOutstandingBalances();
+    expect(balances[c1]).toBe(4000);
+    expect(balances[c2]).toBe(4500); // 10000 - 3000 payment - 2500 credit note
+    expect(balances[c3] ?? 0).toBe(0);
+
+    // Must match individual getCustomerLedger results exactly
+    expect((await repo.getCustomerLedger(c1)).outstandingBalancePaise).toBe(balances[c1]);
+    expect((await repo.getCustomerLedger(c2)).outstandingBalancePaise).toBe(balances[c2]);
+
+    // listBills includes creditPaise
+    const bills = await repo.listBills();
+    expect(bills.find((b) => b.id === partialBill.billId)?.creditPaise).toBe(4000);
+    expect(bills.find((b) => b.id === creditBill.billId)?.creditPaise).toBe(10000);
+  });
+
   it("fetches batch report data without N+1 IPC calls", async () => {
     const itemId = await makeItem({ pricePaise: 1000 });
     await repo.createBill({

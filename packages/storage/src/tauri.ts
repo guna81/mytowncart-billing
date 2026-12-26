@@ -7,7 +7,7 @@
 
 import { isUnitKind, localIsoTimestamp, type ReportBill, type UnitKind } from "@mytowncart-billing/core";
 import { SESSION_GATED_COMMANDS, getSessionToken, setSessionToken } from "./session";
-import { buildCustomerLedger, type LedgerBill } from "./ledger";
+import { buildCustomerLedger, computeCustomerBalances, type LedgerBill } from "./ledger";
 import type { BillingRepository, BillFilter, CreatedBill, ItemFilter, NewBillPayload } from "./repository";
 import type {
   AuditLog,
@@ -142,6 +142,7 @@ function rowToBillSummary(r: Row): BillSummary {
     subtotalPaise: num(r.subtotal_paise),
     taxPaise: num(r.tax_paise),
     totalPaise: num(r.total_paise),
+    creditPaise: num(r.credit_paise ?? 0),
     discountPaise: num(r.discount_paise ?? 0),
     roundOffPaise: num(r.round_off_paise ?? 0),
     notes: str(r.notes ?? ""),
@@ -167,7 +168,8 @@ const ITEM_CATALOG_SCOPE = `(${CONNECTED_MODE} IS NULL OR ${CONNECTED_MODE} = '1
 const BILL_SELECT =
   "SELECT b.id, b.number, b.fy, b.status, b.customer_id, cu.name AS customer_name, " +
   "b.subtotal_paise, b.tax_paise, b.total_paise, b.discount_paise, b.round_off_paise, b.notes, " +
-  "b.created_at, b.voided_at, b.void_reason, b.snapshot_json " +
+  "b.created_at, b.voided_at, b.void_reason, b.snapshot_json, " +
+  "(SELECT COALESCE(SUM(p.amount_paise), 0) FROM payments p WHERE p.bill_id = b.id AND p.mode = 'credit') AS credit_paise " +
   "FROM bills b LEFT JOIN customers cu ON cu.id = b.customer_id";
 
 function itemToPayload(input: ItemInput, now: string): Record<string, unknown> {
@@ -437,6 +439,39 @@ export class TauriRepository implements BillingRepository {
     const billIds = new Set(bills.map((b) => b.id));
     const notes = (await this.listCreditNotes()).filter((n) => billIds.has(n.billId));
     return buildCustomerLedger(customer, bills, await this.listCustomerPayments(customerId), notes);
+  }
+
+  async getCustomerOutstandingBalances(): Promise<Record<number, number>> {
+    const [billRows, paymentRows, noteRows] = await Promise.all([
+      this.query(
+        "SELECT b.id, b.customer_id, SUM(p.amount_paise) AS credit_paise " +
+          "FROM bills b JOIN payments p ON p.bill_id = b.id " +
+          "WHERE b.status = 'active' AND b.customer_id IS NOT NULL AND p.mode = 'credit' " +
+          "GROUP BY b.id, b.customer_id",
+      ),
+      this.query("SELECT customer_id, amount_paise FROM customer_payments"),
+      this.query(
+        "SELECT cn.id, cn.bill_id, cn.total_paise " +
+          "FROM credit_notes cn JOIN bills b ON b.id = cn.bill_id " +
+          "WHERE b.status = 'active' AND b.customer_id IS NOT NULL",
+      ),
+    ]);
+    return computeCustomerBalances(
+      billRows.map((r) => ({
+        id: num(r.id),
+        customerId: num(r.customer_id),
+        creditPaise: num(r.credit_paise),
+      })),
+      paymentRows.map((r) => ({
+        customerId: num(r.customer_id),
+        amountPaise: num(r.amount_paise),
+      })),
+      noteRows.map((r) => ({
+        id: num(r.id),
+        billId: num(r.bill_id),
+        totalPaise: num(r.total_paise),
+      })),
+    );
   }
 
   async createBill(bill: NewBillPayload): Promise<CreatedBill> {
