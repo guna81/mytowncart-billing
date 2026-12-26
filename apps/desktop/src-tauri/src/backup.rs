@@ -271,6 +271,15 @@ pub fn parse_bundle(bytes: &[u8]) -> Result<ParsedBundle<'_>, String> {
     Ok(ParsedBundle { manifest, db_gz, photos })
 }
 
+/// Clear device-local sync identity after restoring a backup so a second
+/// machine never inherits the original machine's `catalog.device` ID and
+/// echo-suppresses its stock movements.
+fn clear_restored_device_id(db_path: &Path) {
+    if let Ok(conn) = Connection::open(db_path) {
+        let _ = conn.execute("DELETE FROM app_settings WHERE key = 'catalog.device'", []);
+    }
+}
+
 /// Restores database and photos from plaintext that is either a v2 bundle or
 /// a legacy gzip'd database (v1, photos untouched). Returns the pre-restore
 /// database copy. Order: validate everything, stage photos, swap the DB, then
@@ -284,7 +293,9 @@ pub fn restore_plaintext(
 ) -> Result<PathBuf, String> {
     if !is_bundle(plain) {
         let raw = decompress_snapshot(plain, max_db_bytes)?;
-        return replace_database(data_dir, db_path, &raw);
+        let keep = replace_database(data_dir, db_path, &raw)?;
+        clear_restored_device_id(db_path);
+        return Ok(keep);
     }
     let parsed = parse_bundle(plain)?;
     let raw = decompress_snapshot(parsed.db_gz, max_db_bytes)?;
@@ -299,7 +310,10 @@ pub fn restore_plaintext(
         }
     }
     let keep = match replace_database(data_dir, db_path, &raw) {
-        Ok(k) => k,
+        Ok(k) => {
+            clear_restored_device_id(db_path);
+            k
+        }
         Err(e) => {
             let _ = fs::remove_dir_all(&stage);
             return Err(e);
@@ -529,6 +543,38 @@ mod tests {
         fs::write(photos.join("9.png"), b"keep").unwrap();
         restore_plaintext(dst.path(), &dst_db, &photos, &gz, 50 * 1024 * 1024).unwrap();
         assert_eq!(fs::read(photos.join("9.png")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn restore_clears_catalog_device_id() {
+        let src = TempDir::new().unwrap();
+        let src_db = src.path().join("app.db");
+        let conn = Connection::open(&src_db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO app_settings (key, value) VALUES ('catalog.device', '\"dev-orig\"');
+             INSERT INTO app_settings (key, value) VALUES ('catalog.seller', '\"seller-1\"');",
+        )
+        .unwrap();
+        drop(conn);
+        let src_photos = src.path().join("photos");
+        fs::create_dir_all(&src_photos).unwrap();
+        let bundle = build_bundle(&src_db, &src.path().join("tmp"), &src_photos).unwrap();
+
+        let dst = TempDir::new().unwrap();
+        let dst_db = dst.path().join("app.db");
+        make_db(&dst_db);
+        let dst_photos = dst.path().join("photos");
+        fs::create_dir_all(&dst_photos).unwrap();
+
+        restore_plaintext(dst.path(), &dst_db, &dst_photos, &bundle, 50 * 1024 * 1024).unwrap();
+        let conn = Connection::open(&dst_db).unwrap();
+        let device: Result<String, _> =
+            conn.query_row("SELECT value FROM app_settings WHERE key = 'catalog.device'", [], |r| r.get(0));
+        assert!(device.is_err());
+        let seller: String =
+            conn.query_row("SELECT value FROM app_settings WHERE key = 'catalog.seller'", [], |r| r.get(0)).unwrap();
+        assert_eq!(seller, "\"seller-1\"");
     }
 
     #[test]

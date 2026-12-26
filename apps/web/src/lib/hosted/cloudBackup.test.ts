@@ -32,6 +32,23 @@ describe("hosted cloud backup sealing", () => {
     expect(await restored.getShopProfile()).toEqual(profile);
   });
 
+  it("strips catalog.device on restore so a second device mints its own sync device_id", async () => {
+    const source = new MemoryRepository();
+    await seedDemoData(source);
+    await source.setAppSetting("catalog.device", "device-A");
+    await source.setAppSetting("catalog.seller", "seller-1");
+    const key = generateRecoveryKey();
+    const sealed = await sealState(source.exportState(), key.raw, new Date("2026-11-26T10:00:00Z"));
+
+    const opened = await openSealed(sealed, key.text);
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    const restored = new MemoryRepository();
+    restored.importState(opened.state);
+    expect(await restored.getAppSetting("catalog.device")).toBeNull();
+    expect(await restored.getAppSetting("catalog.seller")).toBe("seller-1");
+  });
+
   it("reports a wrong key, a malformed key and a damaged file", async () => {
     const source = new MemoryRepository();
     const key = generateRecoveryKey();

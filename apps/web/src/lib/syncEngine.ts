@@ -195,52 +195,79 @@ async function pushStock(
   bulkMax: number,
 ): Promise<void> {
   // A fixed cap prevents continuously arriving sales from extending this run.
-  for (let index = 0; index < bulkMax; index++) {
-    const claim = await repo.claimStockDelivery(now.toISOString(), new Date(now.getTime() + 120_000).toISOString());
-    if (!claim) break;
-    let move: StockPush;
-    try {
-      move = JSON.parse(claim.payloadJson) as StockPush;
-      if (!move || move.idempotencyKey !== claim.idempotencyKey ||
-          typeof move.externalId !== "string" || !Number.isSafeInteger(move.deltaUnits) ||
-          !["sale", "adjustment", "order_cancel"].includes(move.reason)) {
-        throw new Error("Invalid immutable stock delivery");
+  // Within each round we claim up to the remaining budget of eligible deliveries
+  // and send them in one batch. Because `claimStockDelivery` never returns a
+  // second pending move for an item whose earlier move isn't done yet, per-item
+  // ordering is strictly preserved while distinct items are batched together.
+  const nowIso = now.toISOString();
+  const leaseUntilIso = new Date(now.getTime() + 120_000).toISOString();
+  let totalProcessed = 0;
+  while (totalProcessed < bulkMax) {
+    const batch: { claim: Awaited<ReturnType<BillingRepository["claimStockDelivery"]>> & {}; move: StockPush }[] = [];
+    let claimedAny = false;
+    while (totalProcessed < bulkMax) {
+      const claim = await repo.claimStockDelivery(nowIso, leaseUntilIso);
+      if (!claim) break;
+      claimedAny = true;
+      totalProcessed++;
+      let move: StockPush;
+      try {
+        move = JSON.parse(claim.payloadJson) as StockPush;
+        if (!move || move.idempotencyKey !== claim.idempotencyKey ||
+            typeof move.externalId !== "string" || !Number.isSafeInteger(move.deltaUnits) ||
+            !["sale", "adjustment", "order_cancel"].includes(move.reason)) {
+          throw new Error("Invalid immutable stock delivery");
+        }
+      } catch (err) {
+        await repo.settleStockDelivery(claim.id, claim.claimToken, "quarantined", undefined, message(err));
+        outcome.problems.push(`stock push: ${message(err)}`);
+        continue;
       }
-    } catch (err) {
-      await repo.settleStockDelivery(claim.id, claim.claimToken, "quarantined", undefined, message(err));
-      outcome.problems.push(`stock push: ${message(err)}`);
+      batch.push({ claim, move });
+    }
+    if (batch.length === 0) {
+      if (!claimedAny) break;
       continue;
     }
-    let result;
+    let results;
     try {
-      const results = await connector.pushStock([move]);
-      result = results.find((entry) => entry.idempotencyKey === move.idempotencyKey);
+      results = await connector.pushStock(batch.map((entry) => entry.move));
     } catch (err) {
-      const attempts = Math.min(claim.attempts + 1, MAX_ATTEMPTS_WITH_BACKOFF);
-      const delay = Math.min(30_000 * 2 ** attempts, 30 * 60_000);
-      await repo.settleStockDelivery(claim.id, claim.claimToken, "retry", new Date(now.getTime() + delay).toISOString(), message(err));
-      outcome.problems.push(`stock push: ${message(err)}`);
+      const errMsg = message(err);
+      for (const { claim } of batch) {
+        const attempts = Math.min(claim.attempts + 1, MAX_ATTEMPTS_WITH_BACKOFF);
+        const delay = Math.min(30_000 * 2 ** attempts, 30 * 60_000);
+        await repo.settleStockDelivery(claim.id, claim.claimToken, "retry", new Date(now.getTime() + delay).toISOString(), errMsg);
+      }
+      outcome.problems.push(`stock push: ${errMsg}`);
       break;
     }
-    const definitive = result && (result.status === "applied" || result.status === "duplicate") && result.clamped === false;
-    const fenceError = !definitive && result?.status === "error" && (
-      result.error === "stale_generation_or_identity" ||
-      (result.error !== null && /stale_generation|epoch|bootstrap_required/i.test(result.error))
-    ) ? result.error : null;
-    if (fenceError !== null) {
-      const attempts = Math.min(claim.attempts + 1, MAX_ATTEMPTS_WITH_BACKOFF);
-      const delay = Math.min(30_000 * 2 ** attempts, 30 * 60_000);
-      await repo.setAppSetting("sync.stock_bootstrap_required", "true");
-      await repo.settleStockDelivery(claim.id, claim.claimToken, "retry", new Date(now.getTime() + delay).toISOString(), fenceError);
-      outcome.problems.push(`${move.externalId}: ${fenceError}`);
-      break;
+    const byKey = new Map(results.map((entry) => [entry.idempotencyKey, entry]));
+    let hitFenceError = false;
+    for (const { claim, move } of batch) {
+      const result = byKey.get(move.idempotencyKey);
+      const definitive = result && (result.status === "applied" || result.status === "duplicate") && result.clamped === false;
+      const fenceError = !definitive && result?.status === "error" && (
+        result.error === "stale_generation_or_identity" ||
+        (result.error !== null && /stale_generation|epoch|bootstrap_required/i.test(result.error))
+      ) ? result.error : null;
+      if (fenceError !== null) {
+        const attempts = Math.min(claim.attempts + 1, MAX_ATTEMPTS_WITH_BACKOFF);
+        const delay = Math.min(30_000 * 2 ** attempts, 30 * 60_000);
+        await repo.setAppSetting("sync.stock_bootstrap_required", "true");
+        await repo.settleStockDelivery(claim.id, claim.claimToken, "retry", new Date(now.getTime() + delay).toISOString(), fenceError);
+        outcome.problems.push(`${move.externalId}: ${fenceError}`);
+        hitFenceError = true;
+        continue;
+      }
+      const detail = definitive ? undefined : result?.error ?? "Stock result is missing, rejected, clamped or unknown; review stock reconciliation";
+      // A local settlement error is not a network retry: leave the exact claim
+      // recoverable and do not acknowledge any other source for this item.
+      await repo.settleStockDelivery(claim.id, claim.claimToken, definitive ? "done" : "quarantined", undefined, detail);
+      if (definitive) outcome.pushedMoves++;
+      else outcome.problems.push(`${move.externalId}: ${detail}`);
     }
-    const detail = definitive ? undefined : result?.error ?? "Stock result is missing, rejected, clamped or unknown; review stock reconciliation";
-    // A local settlement error is not a network retry: leave the exact claim
-    // recoverable and do not acknowledge any other source for this item.
-    await repo.settleStockDelivery(claim.id, claim.claimToken, definitive ? "done" : "quarantined", undefined, detail);
-    if (definitive) outcome.pushedMoves++;
-    else outcome.problems.push(`${move.externalId}: ${detail}`);
+    if (hitFenceError) break;
   }
 }
 
