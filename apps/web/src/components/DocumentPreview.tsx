@@ -18,10 +18,12 @@ function sampleBill(profile: ShopProfile | null, settings: DocumentSettings): Bi
     subtotalPaise: gst ? 20000 : 23600, taxPaise: gst ? 3600 : 0, totalPaise: 23600, discountPaise: 1000,
     roundOffPaise: 0, notes: "", createdAt: WHEN, voidedAt: null, voidReason: null,
     snapshotJson: JSON.stringify({
-      buyer: { name: "Sample Customer", phone: "90000 00000", address: "1 Sample Street" },
+      buyer: { name: "Sample Customer", phone: "90000 00000", address: "1 Sample Street", gstin: "33AABCS1429B1ZB" },
+      consignee: { name: "Sample Site / Warehouse", phone: "90000 00001", address: "2 Industrial Estate", gstin: "33AABCS1429B1ZB" },
+      dispatch: { deliveryNote: "DN-101", paymentTerms: "Immediate", dispatchedThrough: "Road", destination: "Trichy" },
       gstScheme: settings.gstScheme, cashier: "Owner", tenderedPaise: 25000,
       fields: settings.billFields.filter(Boolean).map((label) => ({ label, value: "—" })),
-      lines: [{ unit: "pcs", mrpPaise: 13500, batchNo: "B12", expiryDate: "2027-05-31", serial: "SN-001", attributes: { Brand: "Sample" } }],
+      lines: [{ unit: "pcs", mrpPaise: 13500, batchNo: "B12", expiryDate: "2027-05-31", serial: "SN-001", note: "10' x 4' : 2 Nos", attributes: { Brand: "Sample" } }],
     }),
     lines: [{
       id: 1, billId: 1, lineNo: 1, itemId: 1, nameSnapshot: "Sample item", qtyMilli: 2000, unitPricePaise: 12300,

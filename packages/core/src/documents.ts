@@ -18,30 +18,37 @@ export const DOC_TEMPLATES: Record<DocType, readonly [string, string]> = {
 };
 
 export const DOC_TOGGLES = [
-  "logo", "address", "phone", "gstin", "copyLabel",
-  "hsn", "unit", "mrp", "discount", "batch", "serial", "customColumns", "prices",
+  "logo", "address", "phone", "gstin", "copyLabel", "consignee", "dispatchDetails",
+  "hsn", "unit", "mrp", "discount", "batch", "serial", "lineNote", "customColumns", "rateInclTax", "prices",
   "taxBreakdown", "amountInWords", "changeBalance",
-  "upiQr", "bankDetails", "terms", "signature", "seal", "thankYou", "cashier",
+  "upiQr", "bankDetails", "terms", "signature", "seal", "thankYou", "computerGenerated", "cashier",
 ] as const;
 export type DocToggle = (typeof DOC_TOGGLES)[number];
 
 const HEADER: DocToggle[] = ["logo", "address", "phone", "gstin"];
-const ITEMS: DocToggle[] = ["hsn", "unit", "mrp", "discount", "batch", "serial", "customColumns"];
+const ITEMS: DocToggle[] = ["hsn", "unit", "mrp", "discount", "batch", "serial", "lineNote", "customColumns"];
 
 /** The switches that mean something on each document. */
 export const APPLICABLE_TOGGLES: Record<DocType, readonly DocToggle[]> = {
   receipt: [...HEADER, ...ITEMS, "taxBreakdown", "amountInWords", "changeBalance", "upiQr", "terms", "thankYou", "cashier"],
   invoice: [
-    ...HEADER, "copyLabel", ...ITEMS, "taxBreakdown", "amountInWords", "changeBalance",
-    "upiQr", "bankDetails", "terms", "signature", "seal", "thankYou", "cashier",
+    ...HEADER, "copyLabel", "consignee", "dispatchDetails", ...ITEMS, "rateInclTax",
+    "taxBreakdown", "amountInWords", "changeBalance",
+    "upiQr", "bankDetails", "terms", "signature", "seal", "thankYou", "computerGenerated", "cashier",
   ],
   creditNote: [...HEADER, "hsn", "unit", "taxBreakdown", "amountInWords", "signature", "seal"],
-  proforma: [...HEADER, ...ITEMS, "taxBreakdown", "amountInWords", "upiQr", "bankDetails", "terms", "signature", "seal"],
-  challan: [...HEADER, "hsn", "unit", "batch", "serial", "prices", "terms", "signature", "seal"],
+  proforma: [
+    ...HEADER, "consignee", "dispatchDetails", ...ITEMS, "rateInclTax",
+    "taxBreakdown", "amountInWords", "upiQr", "bankDetails", "terms", "signature", "seal", "computerGenerated",
+  ],
+  challan: [...HEADER, "consignee", "dispatchDetails", "hsn", "unit", "batch", "serial", "lineNote", "prices", "terms", "signature", "seal"],
   paymentReceipt: [...HEADER, "amountInWords", "signature", "seal", "thankYou"],
 };
 
-const OFF_BY_DEFAULT: readonly DocToggle[] = ["copyLabel", "mrp", "serial", "customColumns", "cashier", "prices"];
+const OFF_BY_DEFAULT: readonly DocToggle[] = [
+  "copyLabel", "consignee", "dispatchDetails", "mrp", "serial", "lineNote",
+  "customColumns", "rateInclTax", "computerGenerated", "cashier", "prices",
+];
 
 export type GstScheme = "regular" | "composition";
 
@@ -50,6 +57,8 @@ export interface BankDetails {
   bankName: string;
   accountNumber: string;
   ifsc: string;
+  branch: string;
+  swift: string;
 }
 
 export interface DocumentSettings {
@@ -60,6 +69,12 @@ export interface DocumentSettings {
   bank: BankDetails;
   /** Printed under "Terms & Conditions"; empty prints nothing. */
   terms: string;
+  /** Printed under "Declaration" on A4 invoices; empty prints nothing. */
+  declaration: string;
+  /** Printed at the bottom of A4 invoices (e.g. "Subject to Trichy jurisdiction"). */
+  jurisdiction: string;
+  /** Append "/YY-YY" financial year suffix to invoice numbers (e.g. NC-0488/26-27). */
+  invoiceFySuffix: boolean;
   /** Extra header lines, such as an FSSAI or drug licence number. */
   licenceText: string;
   /** Labels of extra fields asked for on each bill, such as "Table" or "Doctor". */
@@ -69,7 +84,7 @@ export interface DocumentSettings {
 
 export const DOCUMENT_SETTINGS_KEY = "print.documents";
 
-export const PRESET_IDS = ["general", "grocery", "repair", "mobile", "pharmacy", "restaurant", "jewellery"] as const;
+export const PRESET_IDS = ["general", "b2b", "grocery", "repair", "mobile", "pharmacy", "restaurant", "jewellery"] as const;
 export type PresetId = (typeof PRESET_IDS)[number];
 
 interface Preset {
@@ -78,10 +93,22 @@ interface Preset {
   billFields: string[];
   paperWidth: 58 | 80;
   receiptTemplate: "compact" | "detailed";
+  invoiceFySuffix?: boolean;
 }
 
 export const PRESETS: Record<PresetId, Preset> = {
   general: { on: [], off: [], billFields: [], paperWidth: 80, receiptTemplate: "compact" },
+  b2b: {
+    on: [
+      "consignee", "dispatchDetails", "lineNote", "rateInclTax", "computerGenerated",
+      "hsn", "unit", "bankDetails", "signature", "taxBreakdown", "amountInWords",
+    ],
+    off: ["mrp", "batch", "serial", "thankYou"],
+    billFields: [],
+    paperWidth: 80,
+    receiptTemplate: "detailed",
+    invoiceFySuffix: true,
+  },
   grocery: { on: ["mrp", "unit"], off: ["hsn", "serial"], billFields: [], paperWidth: 58, receiptTemplate: "compact" },
   repair: {
     on: ["serial", "cashier", "customColumns"], off: ["mrp", "batch"],
@@ -119,8 +146,11 @@ export function presetSettings(preset: PresetId, base?: DocumentSettings): Docum
   return {
     gstScheme: base?.gstScheme ?? "regular",
     upiId: base?.upiId ?? "",
-    bank: base?.bank ?? { accountName: "", bankName: "", accountNumber: "", ifsc: "" },
+    bank: { accountName: "", bankName: "", accountNumber: "", ifsc: "", branch: "", swift: "", ...base?.bank },
     terms: base?.terms ?? "",
+    declaration: base?.declaration ?? "",
+    jurisdiction: base?.jurisdiction ?? "",
+    invoiceFySuffix: p.invoiceFySuffix ?? base?.invoiceFySuffix ?? false,
     licenceText: base?.licenceText ?? "",
     preset,
     paperWidth: p.paperWidth,
@@ -142,7 +172,8 @@ export function parseDocumentSettings(raw: string | null | undefined): DocumentS
   const out = presetSettings(preset);
   if (saved.gstScheme === "composition") out.gstScheme = "composition";
   if (saved.paperWidth === 58 || saved.paperWidth === 80) out.paperWidth = saved.paperWidth;
-  for (const key of ["upiId", "terms", "licenceText"] as const) {
+  if (typeof saved.invoiceFySuffix === "boolean") out.invoiceFySuffix = saved.invoiceFySuffix;
+  for (const key of ["upiId", "terms", "declaration", "jurisdiction", "licenceText"] as const) {
     if (typeof saved[key] === "string") out[key] = saved[key];
   }
   if (saved.bank && typeof saved.bank === "object") out.bank = { ...out.bank, ...saved.bank };
@@ -199,6 +230,11 @@ export function stateCodeOfGstin(gstin: string | null | undefined): string {
   return GST_STATES[code] ? code : "";
 }
 
+export function gstStateLabel(gstin: string | null | undefined): string {
+  const code = stateCodeOfGstin(gstin);
+  return code ? `${GST_STATES[code]}, Code : ${code}` : "";
+}
+
 export function isInterState(shopGstin: string | null | undefined, placeOfSupply: string | undefined): boolean {
   const shop = stateCodeOfGstin(shopGstin);
   return Boolean(shop && placeOfSupply && GST_STATES[placeOfSupply] && placeOfSupply !== shop);
@@ -209,18 +245,40 @@ export const BUYER_DETAILS_REQUIRED_PAISE = 5_000_000;
 
 // --- Per-bill snapshot ------------------------------------------------------
 
+export interface PartyDetails {
+  name: string;
+  phone?: string;
+  gstin?: string;
+  address?: string;
+}
+
+export interface DispatchDetails {
+  deliveryNote?: string;
+  paymentTerms?: string;
+  referenceNo?: string;
+  otherReferences?: string;
+  dispatchDocNo?: string;
+  deliveryNoteDate?: string;
+  dispatchedThrough?: string;
+  destination?: string;
+  termsOfDelivery?: string;
+}
+
 export interface SnapshotLine {
   unit?: string;
   mrpPaise?: number;
   batchNo?: string;
   expiryDate?: string;
   serial?: string;
+  note?: string;
   attributes?: Record<string, string>;
 }
 
 /** Everything a reprint needs that the bill rows do not hold. Saved with the bill. */
 export interface BillSnapshot {
-  buyer?: { name: string; phone?: string; gstin?: string; address?: string };
+  buyer?: PartyDetails;
+  consignee?: PartyDetails;
+  dispatch?: DispatchDetails;
   placeOfSupply?: string;
   gstScheme?: GstScheme;
   cashier?: string;

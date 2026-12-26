@@ -370,6 +370,8 @@ pub struct ItemPayload {
     pub barcode: String,
     pub category_id: Option<i64>,
     pub unit_kind: String,
+    #[serde(default)]
+    pub unit_label: String,
     pub price_paise: i64,
     pub mrp_paise: i64,
     pub tax_rate_bp: i64,
@@ -423,13 +425,15 @@ fn upsert_item_inner(conn: &Connection, p: &ItemPayload) -> RepoResult<i64> {
                        price_paise = ?6, mrp_paise = ?7, tax_rate_bp = ?8, is_active = ?9,
                        hsn_code = ?10, cost_price_paise = ?11, description = ?12, brand = ?13,
                        custom_attributes = ?14, updated_at = ?15,
-                       variant_group = ?16, variant_options = ?17, catalog_entry_id = COALESCE(?18, catalog_entry_id)
+                       variant_group = ?16, variant_options = ?17, catalog_entry_id = COALESCE(?18, catalog_entry_id),
+                       unit_label = ?19
                      WHERE id = ?1",
                     rusqlite::params![
                         id, p.name, p.barcode, p.category_id, p.unit_kind, p.price_paise,
                         p.mrp_paise, p.tax_rate_bp, p.is_active as i64, p.hsn_code, p.cost_price_paise,
                         p.description, p.brand, p.custom_attributes, p.now,
                         p.variant_group, if p.variant_options.is_empty() { "{}" } else { &p.variant_options }, p.catalog_entry_id,
+                        p.unit_label,
                     ],
                 )
                 .map_err(err)?;
@@ -478,9 +482,9 @@ fn upsert_item_inner(conn: &Connection, p: &ItemPayload) -> RepoResult<i64> {
                 "INSERT INTO items (name, barcode, category_id, unit_kind, price_paise, mrp_paise,
                    tax_rate_bp, stock_milli, is_active, hsn_code, cost_price_paise,
                    description, brand, custom_attributes, updated_at, variant_group, variant_options, catalog_entry_id,
-                   marketplace_external_id, remote_product_id, remote_variant_id, publish_state)
+                   marketplace_external_id, remote_product_id, remote_variant_id, publish_state, unit_label)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                   COALESCE(?18, 'itm_' || lower(hex(randomblob(16)))), ?19, ?20, ?21)",
+                   COALESCE(?18, 'itm_' || lower(hex(randomblob(16)))), ?19, ?20, ?21, ?22)",
                 rusqlite::params![
                     p.name, p.barcode, p.category_id, p.unit_kind, p.price_paise, p.mrp_paise,
                     p.tax_rate_bp, p.is_active as i64, p.hsn_code, p.cost_price_paise,
@@ -489,6 +493,7 @@ fn upsert_item_inner(conn: &Connection, p: &ItemPayload) -> RepoResult<i64> {
                     link.map(|l| &l.baseline.external_id), link.map(|l| &l.product_id),
                     link.map(|l| &l.baseline.variant_id),
                     link.map_or("local_only", |l| if l.visible { "live" } else { "hidden" }),
+                    p.unit_label,
                 ],
             )
             .map_err(err)?;
@@ -1290,6 +1295,8 @@ pub struct PaymentPayload {
 pub struct NewBillPayload {
     pub fy: String,
     pub prefix: String,
+    #[serde(default)]
+    pub suffix: String,
     pub customer_id: Option<i64>,
     pub subtotal_paise: i64,
     pub tax_paise: i64,
@@ -1485,15 +1492,19 @@ pub struct CreatedBill {
 
 /// Invoice number format — MUST stay byte-identical to
 /// `packages/core/src/invoice.ts::formatInvoiceNumber`:
-/// `prefix + String(seq).padStart(4, "0")` (seqs beyond 9999 are not truncated).
+/// `prefix + String(seq).padStart(4, "0") + suffix` (seqs beyond 9999 are not truncated).
 pub fn format_invoice_number(prefix: &str, seq: i64) -> String {
+    format_invoice_number_with_suffix(prefix, seq, "")
+}
+
+pub fn format_invoice_number_with_suffix(prefix: &str, seq: i64, suffix: &str) -> String {
     let digits = seq.to_string();
     let padded = if digits.len() < 4 {
         format!("{:0>4}", digits)
     } else {
         digits
     };
-    format!("{prefix}{padded}")
+    format!("{prefix}{padded}{suffix}")
 }
 
 pub fn create_bill(conn: &mut Connection, p: &NewBillPayload) -> RepoResult<CreatedBill> {
@@ -1531,7 +1542,7 @@ pub fn create_bill(conn: &mut Connection, p: &NewBillPayload) -> RepoResult<Crea
         rusqlite::params![p.fy, p.prefix],
     )
     .map_err(err)?;
-    let number = format_invoice_number(&p.prefix, seq);
+    let number = format_invoice_number_with_suffix(&p.prefix, seq, &p.suffix);
 
     // 2. Insert the bill.
     tx.execute(
@@ -3257,6 +3268,7 @@ mod tests {
                 barcode: String::new(),
                 category_id: None,
                 unit_kind: "count".to_string(),
+                unit_label: String::new(),
                 price_paise: 1000,
                 mrp_paise: 1000,
                 tax_rate_bp: 0,
@@ -3314,6 +3326,7 @@ mod tests {
         NewBillPayload {
             fy: "2026-27".to_string(),
             prefix: "INV-".to_string(),
+            suffix: String::new(),
             customer_id: None,
             subtotal_paise: 1000,
             tax_paise: 0,
@@ -4005,6 +4018,7 @@ mod tests {
             barcode: "111".to_string(),
             category_id: None,
             unit_kind: "count".to_string(),
+            unit_label: String::new(),
             price_paise: 100,
             mrp_paise: 100,
             tax_rate_bp: 0,
@@ -4041,6 +4055,7 @@ mod tests {
             barcode: "222".to_string(),
             category_id: None,
             unit_kind: "count".to_string(),
+            unit_label: String::new(),
             price_paise: 100,
             mrp_paise: 100,
             tax_rate_bp: 0,
@@ -4085,6 +4100,7 @@ mod tests {
             barcode: "890123000001".to_string(),
             category_id: None,
             unit_kind: "count".to_string(),
+            unit_label: String::new(),
             price_paise: 25000,
             mrp_paise: 25000,
             tax_rate_bp: 1800,
@@ -4147,6 +4163,7 @@ mod tests {
             barcode: "123456".to_string(),
             category_id: None,
             unit_kind: "count".to_string(),
+            unit_label: String::new(),
             price_paise: 5000,
             mrp_paise: 5000,
             tax_rate_bp: 0,

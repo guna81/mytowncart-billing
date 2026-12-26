@@ -88,12 +88,22 @@ export function DocumentsPanel() {
           <input className={input} data-testid="doc-upi" placeholder="name@bank" value={settings.upiId} onChange={(e) => patch({ upiId: e.target.value })} />
           {settings.upiId && !isValidUpiId(settings.upiId) ? <span className="text-red-600">{t("doc.upi_invalid")}</span> : null}
         </label>
-        {(["accountName", "bankName", "accountNumber", "ifsc"] as const).map((key) => (
+        {(["accountName", "bankName", "accountNumber", "ifsc", "branch", "swift"] as const).map((key) => (
           <label key={key} className={label}>
             {t(`doc.bank.${key}` as I18nKey)}
             <input className={input} value={settings.bank[key]} onChange={(e) => patch({ bank: { ...settings.bank, [key]: e.target.value } })} />
           </label>
         ))}
+        <label className={label}>
+          {t("doc.jurisdiction")}
+          <input
+            className={input}
+            data-testid="doc-jurisdiction"
+            placeholder={t("doc.jurisdiction_ph")}
+            value={settings.jurisdiction}
+            onChange={(e) => patch({ jurisdiction: e.target.value })}
+          />
+        </label>
         <label className={label}>
           {t("doc.bill_fields")}
           <input
@@ -108,8 +118,28 @@ export function DocumentsPanel() {
           <textarea className={input} rows={2} value={settings.licenceText} onChange={(e) => patch({ licenceText: e.target.value })} />
         </label>
         <label className={`${label} sm:col-span-3`}>
+          {t("doc.declaration")}
+          <textarea
+            className={input}
+            rows={2}
+            data-testid="doc-declaration"
+            placeholder={t("doc.declaration_ph")}
+            value={settings.declaration}
+            onChange={(e) => patch({ declaration: e.target.value })}
+          />
+        </label>
+        <label className={`${label} sm:col-span-3`}>
           {t("print.terms")}
           <textarea className={input} rows={2} data-testid="doc-terms" value={settings.terms} onChange={(e) => patch({ terms: e.target.value })} />
+        </label>
+        <label className="flex items-center gap-2 text-xs font-medium text-gray-700 sm:col-span-3">
+          <input
+            type="checkbox"
+            data-testid="doc-invoice-fy-suffix"
+            checked={settings.invoiceFySuffix}
+            onChange={(e) => patch({ invoiceFySuffix: e.target.checked })}
+          />
+          {t("doc.invoice_fy_suffix")}
         </label>
       </div>
 

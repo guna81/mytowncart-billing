@@ -74,6 +74,75 @@ describe.each(["grid", "modern"])("%s invoice", (template) => {
     off.docs.invoice.toggles.seal = false;
     expect(render({ ...shop, settings: off }).querySelector('[data-testid="signature-images"]')).toBeNull();
   });
+
+  it("prints consignee, dispatch details, line notes, rate incl. tax, HSN summary, bank branch/SWIFT, declaration, and jurisdiction", () => {
+    const richSettings = structuredClone(settings);
+    richSettings.bank = {
+      accountName: "NEW CRAFT TRICHY",
+      bankName: "INDIAN BANK",
+      accountNumber: "6222789634",
+      ifsc: "IDIB000T027",
+      branch: "TRICHY CANTONMENT",
+      swift: "IDIBINBB",
+    };
+    richSettings.declaration = "We declare that this invoice shows the actual price of the goods described.";
+    richSettings.jurisdiction = "SUBJECT TO TRICHY JURISDICTION";
+    richSettings.docs.invoice.toggles.consignee = true;
+    richSettings.docs.invoice.toggles.dispatchDetails = true;
+    richSettings.docs.invoice.toggles.lineNote = true;
+    richSettings.docs.invoice.toggles.rateInclTax = true;
+    richSettings.docs.invoice.toggles.computerGenerated = true;
+
+    const computed = computeBill(
+      [
+        { itemId: 1, name: "Hpl Sheet", hsnCode: "48239019", qtyMilli: 170720, unitPricePaise: 31000, taxRateBp: 1800, discountPaise: 0 },
+        { itemId: 2, name: "Ss Pipes", hsnCode: "73064000", qtyMilli: 155600, unitPricePaise: 29500, taxRateBp: 1800, discountPaise: 0 },
+      ],
+      { pricesIncludeTax: true },
+    );
+    const bill = draftBill(
+      computed,
+      {
+        buyer: { name: "Jeyaram Steel Craft", gstin: "33ESPPM4716N1Z4", address: "Manaparai" },
+        consignee: { name: "Jeyaram Site", gstin: "33ESPPM4716N1Z4", address: "Trichy" },
+        dispatch: { deliveryNote: "DN-488", dispatchedThrough: "Lorry", destination: "Manaparai" },
+        lines: [
+          { unit: "Sqft", note: "7772: 10' x 4 1/4' : 3 Nos" },
+          { unit: "kg" },
+        ],
+      },
+      null,
+    );
+    const view = buildBillView(bill, profile, null);
+    const dom = html(
+      <InvoiceDoc
+        bill={bill}
+        view={view}
+        shop={{ ...shop, settings: richSettings }}
+        on={effectiveToggles(richSettings, "invoice", true)}
+        template={template}
+      />,
+    );
+    const text = dom.textContent ?? "";
+    expect(text).toContain("Tamil Nadu, Code : 33");
+    expect(text).toContain("Consignee (Ship to)");
+    expect(text).toContain("Jeyaram Site");
+    expect(text).toContain("DN-488");
+    expect(text).toContain("Lorry");
+    expect(text).toContain("7772: 10' x 4 1/4' : 3 Nos");
+    expect(text).toContain("Rate (Incl. of Tax)");
+    expect(text).toContain("310.00");
+    expect(text).toContain("262.71");
+    expect(text).toContain("E. & O.E");
+    expect(dom.querySelector('[data-testid="hsn-tax-summary"]')?.textContent).toContain("48239019");
+    expect(dom.querySelector('[data-testid="hsn-tax-summary"]')?.textContent).toContain("73064000");
+    expect(text).toContain("Tax Amount (in words)");
+    expect(text).toContain("TRICHY CANTONMENT");
+    expect(text).toContain("IDIBINBB");
+    expect(text).toContain("We declare that this invoice shows the actual price");
+    expect(text).toContain("SUBJECT TO TRICHY JURISDICTION");
+    expect(text).toContain("This is a Computer Generated Invoice");
+  });
 });
 
 describe.each(["compact", "detailed"])("%s receipt", (template) => {

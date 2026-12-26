@@ -50,6 +50,7 @@ export function ReceiptDoc({ bill, view, shop, on, template }: { bill: BillDetai
                 formatPaise(line.totalPaise),
               )
             )}
+            {on.lineNote && line.note ? <p className="whitespace-pre-line text-[10px] italic text-gray-700">{line.note}</p> : null}
             {details.length ? <p className="text-[10px] text-gray-600">{details.join(" · ")}</p> : null}
           </div>
         );

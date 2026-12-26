@@ -526,6 +526,7 @@ export function MyTownCartScreen() {
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
   const sellerIsApproved = useAppStore((s) => s.sellerIsApproved);
   const setSellerIsApproved = useAppStore((s) => s.setSellerIsApproved);
+  const setSubscriptionActive = useAppStore((s) => s.setSubscriptionActive);
 
   const [boundShop, setBoundShop] = useState(false);
   const [phase, setPhase] = useState<Phase>("boot");
@@ -551,6 +552,7 @@ export function MyTownCartScreen() {
       const me = await connector.me();
       setProfile(me);
       setSellerIsApproved(me.sellerIsApproved);
+      setSubscriptionActive(me.subscription?.active ?? null);
       setMarketplace(await connector.listCategories());
     } catch (err) {
       if (err instanceof MarketplaceError && (err.code === "unauthorized" || err.code === "expired_token")) {
@@ -561,7 +563,7 @@ export function MyTownCartScreen() {
       }
       setProfileError(t("mtc.mapping_failed", { message: errorText(err) }));
     }
-  }, [setSellerIsApproved]);
+  }, [setSellerIsApproved, setSubscriptionActive]);
 
   useEffect(() => {
     void (async () => {
@@ -616,6 +618,7 @@ export function MyTownCartScreen() {
     setConnectError(null);
     bumpDataVersion();
     setProfile(null);
+    setSubscriptionActive(null);
     setMarketplace(null);
     setPhase("disconnected");
   };
@@ -653,6 +656,38 @@ export function MyTownCartScreen() {
                 >
                   {sellerIsApproved ? t("mtc.store_approved") : t("mtc.store_pending")}
                 </p>
+                {profile?.subscription ? (
+                  <p
+                    className="mt-1 flex flex-wrap items-center gap-2 text-xs text-gray-600"
+                    data-testid="mtc-plus-status"
+                  >
+                    <span
+                      className={
+                        profile.subscription.active
+                          ? "rounded-full bg-emerald-600 px-2 py-0.5 font-semibold text-white"
+                          : "rounded-full bg-gray-100 px-2 py-0.5 font-medium text-gray-700"
+                      }
+                    >
+                      {profile.subscription.active ? "MyTownCart Plus" : "Free plan"}
+                    </span>
+                    {profile.subscription.active && profile.subscription.expiresAt ? (
+                      <span>
+                        Valid until{" "}
+                        {new Date(profile.subscription.expiresAt).toLocaleDateString("en-IN", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })}
+                        {profile.subscription.autoRenew ? " · Auto-renew ON" : ""}
+                      </span>
+                    ) : null}
+                    {typeof profile.limits.backupDailyDays === "number" ? (
+                      <span>
+                        · Cloud backups: {profile.limits.backupDailyDays} daily copies
+                      </span>
+                    ) : null}
+                  </p>
+                ) : null}
               </div>
               {/* Hosted web app: sign-in is mandatory; sign out lives in Settings. */}
               {isHosted() ? null : (

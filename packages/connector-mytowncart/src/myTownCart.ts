@@ -114,9 +114,24 @@ interface MeResponse {
     address?: string;
     image_url?: string | null;
   };
+  subscription?: {
+    active: boolean;
+    expires_at: string | null;
+    days_remaining: number;
+    expiring_soon: boolean;
+    auto_renew: boolean;
+    plan_code: string | null;
+  };
   scopes: string[];
   min_billing_app_version: string;
-  limits: { bulk_max_items: number; image_max_bytes: number; min_poll_interval: number };
+  limits: {
+    bulk_max_items: number;
+    image_max_bytes: number;
+    min_poll_interval: number;
+    backup_retention?: number;
+    backup_daily_days?: number;
+    backup_max_total_bytes?: number;
+  };
 }
 
 interface BulkResponse {
@@ -472,10 +487,31 @@ export class MyTownCartConnector implements MarketplaceConnector {
       ...(typeof me.seller.phone === "string" ? { sellerPhone: me.seller.phone } : {}),
       ...(typeof me.seller.address === "string" ? { sellerAddress: me.seller.address } : {}),
       ...(me.seller.image_url !== undefined ? { sellerImageUrl: me.seller.image_url } : {}),
+      ...(me.subscription
+        ? {
+            subscription: {
+              active: me.subscription.active,
+              expiresAt: me.subscription.expires_at,
+              daysRemaining: me.subscription.days_remaining,
+              expiringSoon: me.subscription.expiring_soon,
+              autoRenew: me.subscription.auto_renew,
+              planCode: me.subscription.plan_code,
+            },
+          }
+        : {}),
       limits: {
         minPollIntervalSeconds: me.limits.min_poll_interval,
         bulkMaxItems: me.limits.bulk_max_items,
         imageMaxBytes: me.limits.image_max_bytes,
+        ...(typeof me.limits.backup_retention === "number"
+          ? { backupRetention: me.limits.backup_retention }
+          : {}),
+        ...(typeof me.limits.backup_daily_days === "number"
+          ? { backupDailyDays: me.limits.backup_daily_days }
+          : {}),
+        ...(typeof me.limits.backup_max_total_bytes === "number"
+          ? { backupMaxTotalBytes: me.limits.backup_max_total_bytes }
+          : {}),
       },
       minBillingAppVersion: me.min_billing_app_version,
     };

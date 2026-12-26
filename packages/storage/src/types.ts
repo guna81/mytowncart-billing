@@ -49,6 +49,8 @@ export interface Item {
   categoryId: number | null;
   categoryName: string | null;
   unitKind: UnitKind;
+  /** Optional custom display unit label (e.g. "Sqft", "Nos"); empty uses unitKind default. */
+  unitLabel?: string;
   pricePaise: number;
   mrpPaise: number;
   taxRateBp: number;
@@ -209,6 +211,7 @@ export interface ItemInput {
   barcode: string;
   categoryId: number | null;
   unitKind: UnitKind;
+  unitLabel?: string;
   pricePaise: number;
   mrpPaise: number;
   taxRateBp: number;

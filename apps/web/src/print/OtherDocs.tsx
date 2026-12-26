@@ -66,6 +66,7 @@ export function ChallanDoc({ bill, view, shop, on, template, vehicleNo }: {
 }) {
   const grid = template === "grid";
   const cell = grid ? "border border-gray-800 px-1.5 py-1" : "border-b border-gray-200 py-1";
+  const recipient = (on.consignee && view.consignee) ? view.consignee : view.buyer;
   return (
     <div className="space-y-3 text-xs" data-testid="challan-doc">
       <div className="flex items-start justify-between gap-6">
@@ -76,13 +77,16 @@ export function ChallanDoc({ bill, view, shop, on, template, vehicleNo }: {
           <p>{formatDate(bill.createdAt)}</p>
           <p>{t("doc.against_bill", { number: bill.number, date: formatDate(bill.createdAt) })}</p>
           {vehicleNo ? <p>{t("doc.vehicle_no")}: {vehicleNo}</p> : null}
+          {on.dispatchDetails && view.dispatch?.dispatchedThrough ? <p>{t("doc.dispatch.dispatchedThrough")}: {view.dispatch.dispatchedThrough}</p> : null}
+          {on.dispatchDetails && view.dispatch?.destination ? <p>{t("doc.dispatch.destination")}: {view.dispatch.destination}</p> : null}
         </div>
       </div>
-      {view.buyer ? (
+      {recipient ? (
         <div>
-          <p className="font-semibold">{t("doc.deliver_to")}: {view.buyer.name}</p>
-          {view.buyer.address ? <p className="whitespace-pre-line">{view.buyer.address}</p> : null}
-          {view.buyer.phone ? <p>{view.buyer.phone}</p> : null}
+          <p className="font-semibold">{t("doc.deliver_to")}: {recipient.name}</p>
+          {recipient.address ? <p className="whitespace-pre-line">{recipient.address}</p> : null}
+          {recipient.phone ? <p>{recipient.phone}</p> : null}
+          {recipient.gstin ? <p>GSTIN {recipient.gstin}</p> : null}
         </div>
       ) : null}
       <table className="w-full border-collapse text-left">
@@ -100,6 +104,9 @@ export function ChallanDoc({ bill, view, shop, on, template, vehicleNo }: {
               <td className={cell}>{i + 1}</td>
               <td className={cell}>
                 {line.name}
+                {on.lineNote && line.note ? (
+                  <span className="block whitespace-pre-line text-[10px] italic text-gray-700">{line.note}</span>
+                ) : null}
                 <span className="block text-[10px] text-gray-600">{itemDetails(line, on).join(" · ")}</span>
               </td>
               <td className={`${cell} text-right`}>{qtyText(line, on)}</td>

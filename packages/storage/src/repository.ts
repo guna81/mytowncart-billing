@@ -62,6 +62,8 @@ import type {
 export interface NewBillPayload {
   fy: string;
   prefix: string;
+  /** Optional suffix appended to the invoice number (e.g. "/26-27"). */
+  suffix?: string;
   customerId: number | null;
   subtotalPaise: number;
   taxPaise: number;
