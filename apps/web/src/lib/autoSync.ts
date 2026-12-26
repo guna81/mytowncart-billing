@@ -194,7 +194,7 @@ export async function runAutoSync(
     if (current !== verifiedToken) {
       const profile = await connector.me();
       if (currentToken() !== current) return null;
-      useAppStore.getState().setSubscriptionActive(profile.subscription?.active ?? null);
+      useAppStore.getState().applyMarketplaceAccount(profile);
       const owner = await repo.getAppSetting("catalog.seller");
       if (owner !== null && owner !== profile.sellerId) {
         throw new Error("This Billing catalog belongs to a different MyTownCart shop");
@@ -219,6 +219,8 @@ export async function runAutoSync(
       pullStock: options.manual === true || (options.pullStock ?? options.stockOnly !== true),
       platformOnly,
       serverCatalog: true,
+      details: state.syncDetails,
+      list: state.syncList,
     });
 
     if (outcome.retryAfterSeconds !== undefined) {
@@ -313,7 +315,7 @@ export function useAutoSync(): void {
     }
     let cancelled = false;
     void Promise.all([
-      Promise.resolve(true),
+      isAutoSyncConfigured(),
       loadSyncSettings(),
       getRepository().getAppSetting(SYNC_LAST_KEY).catch(() => null),
     ]).then(([enabled, s, saved]) => {

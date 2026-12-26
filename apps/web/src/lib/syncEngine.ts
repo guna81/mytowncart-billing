@@ -465,6 +465,7 @@ async function sendBillingEdits(
     brand: entry.input.brand,
     customAttributes: entry.input.customAttributes,
     catalogEntryId: entry.input.catalogEntryId,
+    ...groupOf(item),
   })));
   const byExternal = new Map(results.map((r) => [r.externalId, r]));
   const done: { item: Item; result: (typeof results)[number]; hash: string; externalId: string }[] = [];
@@ -921,7 +922,9 @@ async function pullFromRemote(
   const describedAs = new Map<number, string>();
   // Billing-only or not-yet-sent edits keep Billing's name, price and description.
   const billingEdits = await loadBillingEdits(repo);
+  const snapshotById = new Map<number, Item>();
   for (const item of await repo.listItems({ activeOnly: false })) {
+    snapshotById.set(item.id, item);
     const r =
       byExternal.get(externalIdOf(item.id, item.marketplaceExternalId)) ??
       (item.remoteProductId === null ? undefined : byExternal.get(item.remoteProductId));
@@ -970,40 +973,61 @@ async function pullFromRemote(
       renamedTo.set(item.id, nameNow);
     }
   }
-  for (const item of renames) {
-    await repo.upsertItem({
-      id: item.id,
-      name: renamedTo.get(item.id) ?? item.name,
-      barcode: item.barcode,
-      categoryId: item.categoryId,
-      unitKind: item.unitKind,
-      pricePaise: item.pricePaise,
-      mrpPaise: item.mrpPaise,
-      taxRateBp: item.taxRateBp,
-      openingStockMilli: 0,
-      isActive: item.isActive,
-      hsnCode: item.hsnCode,
-      costPricePaise: item.costPricePaise,
-      description: item.description,
-      brand: item.brand,
-      customAttributes: item.customAttributes,
-      catalogEntryId: item.catalogEntryId,
-      variantGroup: item.variantGroup,
-      variantOptions: item.variantOptions,
+  if (renames.length > 0 || priceFixes.length > 0) {
+    const latestEdits = await loadBillingEdits(repo);
+    const latestById = new Map((await repo.listItems({ activeOnly: false })).map((i) => [i.id, i]));
+    let appliedRenames = 0;
+    for (const item of renames) {
+      if (latestEdits[String(item.id)] !== undefined) continue;
+      const latest = latestById.get(item.id);
+      // Skip if the item was deleted or edited locally while remote sync was in flight.
+      if (!latest || latest.name !== item.name) continue;
+      await repo.upsertItem({
+        id: latest.id,
+        name: renamedTo.get(item.id) ?? latest.name,
+        barcode: latest.barcode,
+        categoryId: latest.categoryId,
+        unitKind: latest.unitKind,
+        pricePaise: latest.pricePaise,
+        mrpPaise: latest.mrpPaise,
+        taxRateBp: latest.taxRateBp,
+        openingStockMilli: 0,
+        isActive: latest.isActive,
+        hsnCode: latest.hsnCode,
+        costPricePaise: latest.costPricePaise,
+        description: latest.description,
+        brand: latest.brand,
+        customAttributes: latest.customAttributes,
+        catalogEntryId: latest.catalogEntryId,
+        variantGroup: latest.variantGroup,
+        variantOptions: latest.variantOptions,
+      });
+      appliedRenames++;
+    }
+    const safePriceFixes = priceFixes.filter((fix) => {
+      if (latestEdits[String(fix.itemId)] !== undefined) return false;
+      const snapshot = snapshotById.get(fix.itemId);
+      const latest = latestById.get(fix.itemId);
+      return Boolean(latest && snapshot && latest.pricePaise === snapshot.pricePaise);
     });
+    if (safePriceFixes.length > 0) {
+      await repo.applyReconcileFixes(safePriceFixes);
+      outcome.pulledPrices = safePriceFixes.length;
+    }
+    if (appliedRenames > 0) outcome.pulledNames = appliedRenames;
   }
-  if (priceFixes.length > 0) {
-    await repo.applyReconcileFixes(priceFixes);
-    outcome.pulledPrices = priceFixes.length;
-  }
-  if (renames.length > 0) outcome.pulledNames = renames.length;
 
-  // Pull descriptions (rich-text HTML, as stored on MyTownCart). A name rename
-  // above wrote the whole item, so re-read to avoid overwriting it.
+  // Pull descriptions (rich-text HTML, as stored on MyTownCart). Re-read both
+  // items and billingEdits so a concurrent local edit is never overwritten.
   if (describedAs.size > 0) {
+    const latestEdits = await loadBillingEdits(repo);
+    let appliedDescriptions = 0;
     for (const item of await repo.listItems({ activeOnly: false })) {
       const html = describedAs.get(item.id);
       if (html === undefined) continue;
+      if (latestEdits[String(item.id)] !== undefined) continue;
+      const snapshot = snapshotById.get(item.id);
+      if (snapshot && (item.description ?? "") !== (snapshot.description ?? "")) continue;
       await repo.upsertItem({
         id: item.id,
         name: item.name,
@@ -1024,8 +1048,9 @@ async function pullFromRemote(
         variantGroup: item.variantGroup,
         variantOptions: item.variantOptions,
       });
+      appliedDescriptions++;
     }
-    outcome.pulledDescriptions = describedAs.size;
+    if (appliedDescriptions > 0) outcome.pulledDescriptions = appliedDescriptions;
   }
   if (remote.some((r) => r.description !== undefined)) await saveDescBaseline(repo, nextBaseline);
 }

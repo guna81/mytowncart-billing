@@ -327,4 +327,29 @@ describe("autoSync", () => {
     expect(await runAutoSync({ force: true, manual: true })).not.toBeNull();
     expect(runSyncCalled).toBe(true);
   });
+
+  it("useAutoSync respects persisted AUTO_SYNC_SETTING_KEY='0' and runAutoSync forwards details/list scopes", async () => {
+    await repo.setAppSetting(AUTO_SYNC_SETTING_KEY, "0");
+    await setSyncScopeSetting("details", false);
+    await setSyncScopeSetting("list", false);
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const actEnvironment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean };
+    actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
+    function TestHook() { useAutoSync(); return null; }
+    try {
+      useAppStore.getState().setBooted(true);
+      await act(async () => { root.render(createElement(TestHook)); });
+      await act(async () => { await Promise.resolve(); });
+      expect(useAppStore.getState().autoSyncEnabled).toBe(false);
+      await runAutoSync({ force: true, manual: true });
+      expect(calls.options[0]).toMatchObject({ details: false, list: false });
+    } finally {
+      await act(async () => { root.unmount(); });
+      useAppStore.getState().setBooted(false);
+      useAppStore.getState().setSyncDetails(true);
+      useAppStore.getState().setSyncList(true);
+      actEnvironment.IS_REACT_ACT_ENVIRONMENT = false;
+    }
+  });
 });
