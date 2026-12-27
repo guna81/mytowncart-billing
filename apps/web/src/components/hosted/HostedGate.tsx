@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 
 import { parseRecoveryKey } from "@mytowncart-billing/backup";
 import { MarketplaceError, type CloudBackup } from "@mytowncart-billing/connector-mytowncart";
-import { MemoryRepository, seedDemoData } from "@mytowncart-billing/storage";
+import { DEMO_OWNER_PIN, MemoryRepository, seedDemoData } from "@mytowncart-billing/storage";
 
 import { t } from "../../i18n";
 import {
@@ -45,6 +45,7 @@ import {
   setHostedRepository,
 } from "../../lib/hosted/session";
 import { broadcastTabEvent, subscribeTabEvents } from "../../lib/hosted/tabSync";
+import { useAppStore } from "../../store/appStore";
 import { LegalLinks } from "./LegalLinks";
 import { RecoveryKeyConfirm } from "./RecoveryKeyConfirm";
 
@@ -169,8 +170,15 @@ export function HostedGate({ children }: { children: ReactNode }) {
     if (isDemo()) {
       const demo = new MemoryRepository();
       await seedDemoData(demo);
+      const demoOwner = await demo.verifyPin(DEMO_OWNER_PIN);
       if (isStale()) return;
       setRepository(demo);
+      if (demoOwner) {
+        const store = useAppStore.getState();
+        store.setCurrentUser(demoOwner);
+        store.setLoginRequired(true);
+        store.setIsLocked(false);
+      }
       setPhase({ kind: "demo" });
       return;
     }
@@ -469,6 +477,7 @@ function SignIn(props: {
 }) {
   const [error, setError] = useState<string | null>(props.initialError ?? null);
   const [busy, setBusy] = useState(false);
+  const androidApp = isAndroidApp();
 
   useEffect(() => {
     if (props.initialError) setError(props.initialError);
@@ -640,23 +649,27 @@ function SignIn(props: {
                 )}
               </button>
 
-              <div className="relative flex items-center py-1">
-                <div className="flex-grow border-t border-slate-200" />
-                <span className="mx-3 shrink-0 text-xs font-medium uppercase tracking-wider text-slate-400">
-                  {t("hosted.signin_or")}
-                </span>
-                <div className="flex-grow border-t border-slate-200" />
-              </div>
+              {!androidApp ? (
+                <>
+                  <div className="relative flex items-center py-1">
+                    <div className="flex-grow border-t border-slate-200" />
+                    <span className="mx-3 shrink-0 text-xs font-medium uppercase tracking-wider text-slate-400">
+                      {t("hosted.signin_or")}
+                    </span>
+                    <div className="flex-grow border-t border-slate-200" />
+                  </div>
 
-              <button
-                type="button"
-                className={btnSecondary}
-                disabled={busy}
-                onClick={props.onDemo}
-                data-testid="hosted-demo"
-              >
-                {t("hosted.demo_button")}
-              </button>
+                  <button
+                    type="button"
+                    className={btnSecondary}
+                    disabled={busy}
+                    onClick={props.onDemo}
+                    data-testid="hosted-demo"
+                  >
+                    {t("hosted.demo_button")}
+                  </button>
+                </>
+              ) : null}
             </div>
 
             <div className="mt-5 flex items-center justify-center gap-1.5 text-xs text-slate-500 lg:hidden">
@@ -670,9 +683,11 @@ function SignIn(props: {
               <span>{t("hosted.signin_trust")}</span>
             </div>
 
-            <div className="mt-6">
-              <DownloadLink />
-            </div>
+            {!androidApp ? (
+              <div className="mt-6">
+                <DownloadLink />
+              </div>
+            ) : null}
           </div>
 
           <div className="px-2">

@@ -12,7 +12,7 @@ import {
   type KeyMode,
 } from "../../lib/hosted/backupKey";
 import { backupNow, useCloudBackupStatus } from "../../lib/hosted/cloudBackup";
-import { DESKTOP_DOWNLOAD_URL } from "../../lib/hosted/mode";
+import { DESKTOP_DOWNLOAD_URL, isAndroidApp } from "../../lib/hosted/mode";
 import { getHostedRepository, signOutKeepingData } from "../../lib/hosted/session";
 import { CloudBackupQuotaCard } from "../CloudBackupQuotaCard";
 import { LegalLinks } from "./LegalLinks";
@@ -156,12 +156,14 @@ export function HostedBackupPanel() {
           ) : null}
         </div>
       ) : null}
-      <p className="text-sm text-gray-600 border-t border-gray-100 pt-3">
-        {t("hosted.download_hint")}{" "}
-        <a href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 underline">
-          {t("hosted.download_desktop")}
-        </a>
-      </p>
+      {!isAndroidApp() ? (
+        <p className="text-sm text-gray-600 border-t border-gray-100 pt-3">
+          {t("hosted.download_hint")}{" "}
+          <a href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 underline">
+            {t("hosted.download_desktop")}
+          </a>
+        </p>
+      ) : null}
       <LegalLinks />
     </section>
   );

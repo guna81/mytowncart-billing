@@ -1,11 +1,11 @@
-# MyTownCart Billing — Free, Open-Source Billing Software for Local Shops
+# MyTownCart Billing — Free Billing Software for Local Shops
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/brand/logo-full-light.svg">
   <img src="apps/web/public/brand/logo-full.svg" alt="MyTownCart Billing — desktop POS, invoicing, and inventory software" height="56">
 </picture>
 
-**MyTownCart Billing** is free, open-source desktop billing software for local
+**MyTownCart Billing** is free, offline-first desktop and Android billing software for local
 shops and small retail businesses. Create bills and GST invoices, scan barcodes,
 print receipts, track inventory, and review sales reports from a Windows-first
 point of sale (POS) app.
@@ -230,11 +230,9 @@ for the developer guide.
 
 ## Frequently asked questions
 
-### Is MyTownCart Billing free and open source?
+### Is MyTownCart Billing free?
 
-Yes. The software is available under the [Apache License 2.0](LICENSE).
-The MyTownCart name and logo are subject to the [trademark policy](TRADEMARK.md);
-forks must use a different name.
+Yes. Everyday counter billing, GST invoicing, inventory, customer credit, and local encrypted backups are free with no monthly or annual software renewal fee. The source repository is private and proprietary to MyTownCart.
 
 ### Can I use the billing software offline?
 
@@ -261,9 +259,7 @@ usual UPI or card payment service.
 
 ### Where can I report a bug or request a feature?
 
-Open an issue in the
-[GitHub issue tracker](https://github.com/guna81/mytowncart-billing/issues).
-For code contributions, read the [contribution guide](CONTRIBUTING.md).
+Contact us through [MyTownCart Support](https://www.mytowncart.com/profile/support).
 
 ## Documentation
 
@@ -283,6 +279,5 @@ For code contributions, read the [contribution guide](CONTRIBUTING.md).
 
 ## License and trademarks
 
-Copyright and license details are in [LICENSE](LICENSE) and [NOTICE](NOTICE).
-MyTownCart and MyTownCart Billing are project trademarks. See
-[TRADEMARK.md](TRADEMARK.md) before distributing a renamed fork or using the brand.
+MyTownCart Billing is proprietary software © MyTownCart. All rights reserved.
+MyTownCart and MyTownCart Billing are project trademarks.

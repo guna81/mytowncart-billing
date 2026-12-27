@@ -49,15 +49,18 @@ export interface DemoSupplierSeed {
   address: string;
 }
 
+export const DEMO_OWNER_PIN = "1234";
+export const DEMO_CASHIER_PIN = "5678";
+
 export const DEMO_SHOP_PROFILE = {
-  name: "GKS Mobiles and Computer",
+  name: "Demo Electronics & Mobiles",
   gstEnabled: true,
   pricesIncludeTax: true,
   invoicePrefix: "INV-",
   address: "42, Gandhi Road, Opp. Old Bus Stand, Salem - 636001, Tamil Nadu",
   phone: "+91 98765 43210",
   gstin: "33AABCG1234F1Z5",
-  receiptFooter: "Thank you for shopping at GKS Mobiles & Computer! For warranty & support call +91 98765 43210.",
+  receiptFooter: "Thank you for shopping at Demo Electronics & Mobiles! For warranty & support call +91 98765 43210.",
   lowStockThresholdMilli: 5000,
 };
 
@@ -1056,20 +1059,20 @@ export async function seedDemoData(
   // 11. Users (Owner & Cashier)
   let usersCount = 0;
   await repo.upsertUser({
-    name: "Guna (Owner)",
+    name: "Demo Owner",
     role: "owner",
-    pin: "1234",
+    pin: DEMO_OWNER_PIN,
     isActive: true,
   });
   usersCount++;
 
   // Authenticate session as the newly created owner so subsequent gated calls succeed
-  await repo.verifyPin("1234");
+  await repo.verifyPin(DEMO_OWNER_PIN);
 
   await repo.upsertUser({
-    name: "Rajesh (Cashier)",
+    name: "Demo Cashier",
     role: "cashier",
-    pin: "5678",
+    pin: DEMO_CASHIER_PIN,
     isActive: true,
   });
   usersCount++;
