@@ -5,9 +5,11 @@ import type { Purchase, Supplier } from "@mytowncart-billing/storage";
 import { Button, Money, EmptyState, PageHeader } from "../components/ui";
 import { t } from "../i18n";
 import { getRepository } from "../lib/repository";
+import { useIsPhone } from "../lib/phone";
 import { formatDate } from "../lib/formatDate";
 
 export function PurchasesScreen() {
+  const phone = useIsPhone();
   const [purchases, setPurchases] = useState<Purchase[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [selectedSupplier, setSelectedSupplier] = useState<number | undefined>(undefined);
@@ -62,6 +64,33 @@ export function PurchasesScreen() {
             </Link>
           }
         />
+      ) : phone ? (
+        <div className="space-y-2.5">
+          {purchases.map((p) => (
+            <div
+              key={p.id}
+              data-testid={`purchase-row-${p.id}`}
+              className="rounded-xl border border-gray-200 bg-white p-3.5 shadow-2xs space-y-1.5"
+            >
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="font-mono text-sm font-semibold text-gray-900">{p.invoiceNo}</span>
+                <span className="shrink-0 font-mono text-base font-bold text-gray-900">
+                  <Money paise={p.totalPaise} />
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-xs text-gray-600">
+                <span className="truncate font-medium text-gray-800">{p.supplierName || "—"}</span>
+                <span className="shrink-0 whitespace-nowrap text-gray-500">{formatDate(p.invoiceDate)}</span>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-2 text-xs text-gray-500">
+                <span>{p.lines.length} {t("purchases.items").toLowerCase()}</span>
+                <span className="font-mono">
+                  {t("pos.subtotal")}: <Money paise={p.subtotalPaise} /> · {t("pos.tax")}: <Money paise={p.taxPaise} />
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
       ) : (
         <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
           <table className="w-full text-sm">

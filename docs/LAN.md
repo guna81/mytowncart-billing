@@ -25,10 +25,10 @@ published installer release.
 LAN-served pages set `window.__MTC_LAN_SERVER__` and select `HttpRepository`.
 Requests go to `POST /api/invoke` on the host; the host dispatches supported
 repository operations against the same SQLite database used by the desktop.
-Photos are served at `/api/photos/<itemId>?key=<access key>`, with `/api/health`
+Photos are served at `/api/photos/<itemId>`, with `/api/health`
 for status (it reveals nothing about the shop). The server binds to all
 interfaces (`0.0.0.0`) over plain HTTP. It sends no cross-origin (CORS)
-headers, and every data request needs the per-start access key (below) plus,
+headers, and every data request needs the password (below) plus,
 once PINs exist, a PIN login session. Traffic is not encrypted, so anyone able
 to watch the network could read it.
 Use only an isolated, trusted shop network; do not expose or forward this port
@@ -51,14 +51,17 @@ are on the same LAN, and the host firewall permits the selected port. Guest
 Wi-Fi client isolation can prevent access. In development, missing UI assets
 require rebuilding `apps/web/dist`.
 
-## Access key
+## Password
 
-Each time the LAN server starts it creates a random access key. The addresses
-and QR code shown in Settings include it (`?key=...`). The browser keeps the key
-for that tab and sends it as `X-MTC-Key` on every request; `/api/invoke` returns
-401 without it. Stopping and restarting the server issues a new key. Cross-origin
-(CORS) access to `/api/invoke` is not allowed, and `query_rows` accepts only
-read-only statements.
+The server starts only once the owner has set a password in **Settings → LAN
+server** (8 to 64 characters, no spaces). Addresses carry no secret and stay the
+same across restarts. Every browser asks once, remembers it, and sends it as
+`X-MTC-Key`; `/api/invoke` returns 401 without it. Saving a new password restarts
+a running server and signs the old one out. Only a salted hash is stored. Ten
+wrong tries lock new sign-ins for a minute. It travels over plain HTTP, so use it
+only on a trusted network. The IP address can still change unless the router
+reserves it. Cross-origin (CORS) access to `/api/invoke` is not allowed, and
+`query_rows` accepts only read-only statements.
 
 ## Logging in from the browser
 

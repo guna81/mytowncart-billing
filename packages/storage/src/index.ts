@@ -12,7 +12,7 @@ export * from "./repository";
 export { TauriRepository, type InvokeFn } from "./tauri";
 export { MemoryRepository, type MemoryState } from "./memory";
 export { decodeMemoryState, encodeMemoryState, isWebStateBackup, WEB_STATE_MAGIC } from "./memoryState";
-export { HttpRepository, createHttpInvoker, resolveAccessKey } from "./http";
+export { HttpRepository, createHttpInvoker, rememberAccessKey, resolveAccessKey } from "./http";
 export * from "./seed";
 
 export * from "./ledger";

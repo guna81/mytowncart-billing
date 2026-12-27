@@ -31,10 +31,11 @@ import {
   useCloudBackupStatus,
 } from "../../lib/hosted/cloudBackup";
 import { ensureBackupKey, rememberRestoredKey, serverKeySetting, type KeyMode } from "../../lib/hosted/backupKey";
-import { BILLING_LANDING_URL, DESKTOP_DOWNLOAD_URL } from "../../lib/hosted/mode";
+import { BILLING_LANDING_URL, DESKTOP_DOWNLOAD_URL, isAndroidApp } from "../../lib/hosted/mode";
 import {
   finishHostedOAuthCallback,
   hasOAuthCallback,
+  startAndroidOAuthSignIn,
   startHostedOAuthSignIn,
 } from "../../lib/hosted/oauth";
 import { openPersistedRepository, writeRepositoryState, type PersistedRepository } from "../../lib/hosted/persistedRepository";
@@ -372,6 +373,9 @@ export function HostedGate({ children }: { children: ReactNode }) {
       return (
         <SignIn
           initialError={phase.error}
+          persisted={persistedRef.current}
+          onSignedIn={() => void boot()}
+          onOtherShop={() => setPhase({ kind: "other_shop" })}
           onDemo={() => {
             setDemo(true);
             window.location.reload();
@@ -458,6 +462,9 @@ export function HostedGate({ children }: { children: ReactNode }) {
 
 function SignIn(props: {
   initialError?: string;
+  persisted: PersistedRepository | null;
+  onSignedIn: () => void;
+  onOtherShop: () => void;
   onDemo: () => void;
 }) {
   const [error, setError] = useState<string | null>(props.initialError ?? null);
@@ -471,6 +478,24 @@ function SignIn(props: {
     setError(null);
     setBusy(true);
     try {
+      if (isAndroidApp()) {
+        const res = await startAndroidOAuthSignIn(props.persisted);
+        if (res.ok) {
+          props.onSignedIn();
+          return;
+        }
+        if (res.otherShop) {
+          props.onOtherShop();
+          return;
+        }
+        setError(
+          res.code === "missing_scope"
+            ? t("hosted.signin_missing_scope")
+            : t("hosted.signin_failed", { message: res.message }),
+        );
+        setBusy(false);
+        return;
+      }
       await startHostedOAuthSignIn();
     } catch (err) {
       setError(t("hosted.signin_failed", { message: errorText(err) }));

@@ -18,10 +18,12 @@ import { paymentModeLabel } from "../lib/labels";
 import { getRepository } from "../lib/repository";
 import { useIsOwner } from "../lib/roles";
 import { formatDateTime } from "../lib/formatDate";
+import { useIsPhone } from "../lib/phone";
 import { useAppStore } from "../store/appStore";
 
 export function BillDetailScreen() {
   const isOwner = useIsOwner();
+  const phone = useIsPhone();
   const { id } = useParams();
   const billId = Number(id);
   const profile = useAppStore((s) => s.profile);
@@ -98,7 +100,7 @@ export function BillDetailScreen() {
         actions={
           <Link
             to="/bills"
-            className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50 transition-colors"
+            className="max-md:hidden rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50 transition-colors"
           >
             ← {t("common.back")}
           </Link>
@@ -141,42 +143,65 @@ export function BillDetailScreen() {
         ) : null}
       </div>
 
-      {/* Items Table */}
-      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-gray-200 bg-gray-50 text-left font-semibold text-gray-700">
-              <th className="px-3 py-2.5">{t("print.item")}</th>
-              <th className="px-3 py-2.5 text-right">{t("common.qty")}</th>
-              <th className="px-3 py-2.5 text-right">{t("common.price")}</th>
-              <th className="px-3 py-2.5 text-right">{t("pos.line_discount")}</th>
-              <th className="px-3 py-2.5 text-right">{t("pos.tax")}</th>
-              <th className="px-3 py-2.5 text-right">{t("common.total")}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {bill.lines.map((l) => (
-              <tr key={l.id} className="hover:bg-gray-50">
-                <td className="px-3 py-2.5 font-medium text-gray-900">
-                  {l.nameSnapshot}
-                  {l.hsnCode ? <span className="ml-1 text-xs text-gray-600 font-mono">(HSN: {l.hsnCode})</span> : null}
-                </td>
-                <td className="px-3 py-2.5 text-right text-gray-700 font-mono">{formatQty(l.qtyMilli)}</td>
-                <td className="px-3 py-2.5 text-right text-gray-700 font-mono">₹{formatPaise(l.unitPricePaise)}</td>
-                <td className="px-3 py-2.5 text-right text-gray-600 font-mono">
-                  {l.discountPaise > 0 ? `₹${formatPaise(l.discountPaise)}` : "—"}
-                </td>
-                <td className="px-3 py-2.5 text-right text-gray-700 font-mono">₹{formatPaise(l.taxPaise)}</td>
-                <td className="px-3 py-2.5 text-right font-semibold text-gray-900 font-mono">₹{formatPaise(l.totalPaise)}</td>
+      {/* Items */}
+      {phone ? (
+        <div className="space-y-2">
+          {bill.lines.map((l) => (
+            <div key={l.id} className="rounded-xl border border-gray-200 bg-white p-3.5 shadow-2xs">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-gray-900">{l.nameSnapshot}</p>
+                  {l.hsnCode ? <p className="font-mono text-[11px] text-gray-500">HSN: {l.hsnCode}</p> : null}
+                </div>
+                <span className="shrink-0 font-mono text-sm font-bold text-gray-900">
+                  ₹{formatPaise(l.totalPaise)}
+                </span>
+              </div>
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-600 font-mono">
+                <span>{formatQty(l.qtyMilli)} × ₹{formatPaise(l.unitPricePaise)}</span>
+                {l.discountPaise > 0 ? <span className="text-green-700">-₹{formatPaise(l.discountPaise)}</span> : null}
+                {l.taxPaise > 0 ? <span>Tax: ₹{formatPaise(l.taxPaise)}</span> : null}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-gray-200 bg-gray-50 text-left font-semibold text-gray-700">
+                <th className="px-3 py-2.5">{t("print.item")}</th>
+                <th className="px-3 py-2.5 text-right">{t("common.qty")}</th>
+                <th className="px-3 py-2.5 text-right">{t("common.price")}</th>
+                <th className="px-3 py-2.5 text-right">{t("pos.line_discount")}</th>
+                <th className="px-3 py-2.5 text-right">{t("pos.tax")}</th>
+                <th className="px-3 py-2.5 text-right">{t("common.total")}</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody className="divide-y divide-gray-100">
+              {bill.lines.map((l) => (
+                <tr key={l.id} className="hover:bg-gray-50">
+                  <td className="px-3 py-2.5 font-medium text-gray-900">
+                    {l.nameSnapshot}
+                    {l.hsnCode ? <span className="ml-1 text-xs text-gray-600 font-mono">(HSN: {l.hsnCode})</span> : null}
+                  </td>
+                  <td className="px-3 py-2.5 text-right text-gray-700 font-mono">{formatQty(l.qtyMilli)}</td>
+                  <td className="px-3 py-2.5 text-right text-gray-700 font-mono">₹{formatPaise(l.unitPricePaise)}</td>
+                  <td className="px-3 py-2.5 text-right text-gray-600 font-mono">
+                    {l.discountPaise > 0 ? `₹${formatPaise(l.discountPaise)}` : "—"}
+                  </td>
+                  <td className="px-3 py-2.5 text-right text-gray-700 font-mono">₹{formatPaise(l.taxPaise)}</td>
+                  <td className="px-3 py-2.5 text-right font-semibold text-gray-900 font-mono">₹{formatPaise(l.totalPaise)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {/* Totals Summary */}
       <div className="flex justify-end">
-        <div className="w-80 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+        <div className="w-full sm:w-80 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
           <dl className="space-y-2 text-sm">
             <div className="flex justify-between">
               <dt className="text-gray-600">{t("pos.subtotal")}</dt>
@@ -250,7 +275,7 @@ export function BillDetailScreen() {
           >
             🖨️ {t("bill.reprint_receipt")}
           </button>
-          <div className="inline-flex items-center rounded-lg border border-gray-300 bg-white shadow-sm overflow-hidden">
+          <div className="inline-flex flex-wrap items-center rounded-lg border border-gray-300 bg-white shadow-sm overflow-hidden max-w-full">
             <button
               type="button"
               data-testid="bill-print-invoice"

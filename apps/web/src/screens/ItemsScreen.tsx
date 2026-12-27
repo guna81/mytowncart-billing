@@ -17,12 +17,15 @@ import { t } from "../i18n";
 import { SYNC_LAST_KEY, triggerImmediateSync } from "../lib/autoSync";
 import { loadBillingEdits, markBillingEdit, type BillingEdits } from "../lib/billingEdits";
 import { isMarketplaceSignedIn, subscribeToMarketplaceSession } from "../lib/connection";
+import { downloadTextFile } from "../lib/downloadFile";
 import { getRepository, isLanServer } from "../lib/repository";
 import { useIsOwner } from "../lib/roles";
 import { confirmAction } from "../lib/shell";
 import { effectiveLowStockThreshold } from "../lib/stockAlerts";
 import { localIsoDate } from "../print/printTitle";
+import { useIsPhone } from "../lib/phone";
 import { useAppStore } from "../store/appStore";
+import { ScanButton } from "../components/ScanButton";
 
 /** Small lazy-loaded item photo; a neutral placeholder when there is none. */
 function ItemThumb({ itemId, hasPhoto, version }: { itemId: number; hasPhoto: boolean; version: string }) {
@@ -60,17 +63,12 @@ function ItemThumb({ itemId, hasPhoto, version }: { itemId: number; hasPhoto: bo
 }
 
 function downloadText(filename: string, text: string): void {
-  const blob = new Blob([text], { type: "text/csv" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  downloadTextFile(filename, text, "text/csv;charset=utf-8");
 }
 
 export function ItemsScreen() {
   const navigate = useNavigate();
+  const phone = useIsPhone();
   const profile = useAppStore((s) => s.profile);
   const dataVersion = useAppStore((s) => s.dataVersion);
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
@@ -288,6 +286,7 @@ export function ItemsScreen() {
       />
       <PageHeader
         title={t("items.title")}
+        className="max-sm:!mb-4"
         actions={
           <>
             <input
@@ -298,41 +297,85 @@ export function ItemsScreen() {
               data-testid="items-import-file"
               onChange={(e) => void onImportFile(e)}
             />
-            <button
-              type="button"
-              className="rounded-md border border-gray-300 bg-white px-3.5 py-1.5 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50"
-              onClick={() => fileRef.current?.click()}
-            >
-              {t("items.import_csv")}
-            </button>
-            <button
-              type="button"
-              className="rounded-md border border-gray-300 bg-white px-3.5 py-1.5 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50"
-              onClick={onExport}
-            >
-              {t("items.export_csv")}
-            </button>
-            <Link
-              to="/items/labels"
-              data-testid="items-print-labels"
-              className="rounded-md border border-gray-300 bg-white px-3.5 py-1.5 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50"
-            >
-              🏷️ {t("items.labels")}
-            </Link>
-            <Link
-              to="/categories"
-              data-testid="items-categories"
-              className="rounded-md border border-gray-300 bg-white px-3.5 py-1.5 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50"
-            >
-              🏷️ {t("nav.categories")}
-            </Link>
-            <Link
-              to="/items/new"
-              data-testid="items-new"
-              className="rounded-md bg-blue-600 px-3.5 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-700"
-            >
-              {t("items.new")}
-            </Link>
+            {phone ? (
+              <div className="flex w-full flex-col gap-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <Link
+                    to="/items/new"
+                    data-testid="items-new"
+                    className="col-span-2 flex items-center justify-center rounded-lg bg-blue-600 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-700"
+                  >
+                    + {t("items.new")}
+                  </Link>
+                  <button
+                    type="button"
+                    className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 shadow-2xs active:bg-gray-50"
+                    onClick={() => fileRef.current?.click()}
+                  >
+                    {t("items.import_csv")}
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 shadow-2xs active:bg-gray-50"
+                    onClick={onExport}
+                  >
+                    {t("items.export_csv")}
+                  </button>
+                  <Link
+                    to="/items/labels"
+                    data-testid="items-print-labels"
+                    className="flex items-center justify-center rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 shadow-2xs active:bg-gray-50"
+                  >
+                    🏷️ {t("items.labels")}
+                  </Link>
+                  <Link
+                    to="/categories"
+                    data-testid="items-categories"
+                    className="flex items-center justify-center rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 shadow-2xs active:bg-gray-50"
+                  >
+                    🏷️ {t("nav.categories")}
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="rounded-md border border-gray-300 bg-white px-3.5 py-1.5 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50"
+                  onClick={() => fileRef.current?.click()}
+                >
+                  {t("items.import_csv")}
+                </button>
+                <button
+                  type="button"
+                  className="rounded-md border border-gray-300 bg-white px-3.5 py-1.5 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50"
+                  onClick={onExport}
+                >
+                  {t("items.export_csv")}
+                </button>
+                <Link
+                  to="/items/labels"
+                  data-testid="items-print-labels"
+                  className="rounded-md border border-gray-300 bg-white px-3.5 py-1.5 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50"
+                >
+                  🏷️ {t("items.labels")}
+                </Link>
+                <Link
+                  to="/categories"
+                  data-testid="items-categories"
+                  className="rounded-md border border-gray-300 bg-white px-3.5 py-1.5 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50"
+                >
+                  🏷️ {t("nav.categories")}
+                </Link>
+                <Link
+                  to="/items/new"
+                  data-testid="items-new"
+                  className="rounded-md bg-blue-600 px-3.5 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-700"
+                >
+                  {t("items.new")}
+                </Link>
+              </>
+            )}
           </>
         }
       />
@@ -346,19 +389,28 @@ export function ItemsScreen() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-          <input
-            className="w-full max-w-xs rounded border border-gray-300 px-3 py-2 font-mono text-sm"
-            placeholder={t("items.scan_ph")}
-            data-testid="items-scan"
-            value={scan}
-            onChange={(e) => setScan(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                void onScanLookup(scan);
-              }
-            }}
-          />
+          <div className="flex w-full max-w-xs items-center gap-2">
+            <input
+              className="w-full min-w-0 rounded border border-gray-300 px-3 py-2 font-mono text-sm"
+              placeholder={t("items.scan_ph")}
+              data-testid="items-scan"
+              value={scan}
+              onChange={(e) => setScan(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void onScanLookup(scan);
+                }
+              }}
+            />
+            <ScanButton
+              testId="items-camera"
+              onCode={(code) => {
+                setScan(code);
+                void onScanLookup(code);
+              }}
+            />
+          </div>
           {scanNotice ? (
             <span className="text-sm text-amber-800" data-testid="items-scan-notice">
               {scanNotice}
@@ -442,6 +494,124 @@ export function ItemsScreen() {
             )
           }
         />
+      ) : phone ? (
+        <div className="space-y-2.5">
+          {items.map((item) => (
+            <div
+              key={item.id}
+              className={`rounded-xl border border-gray-200 bg-white p-3.5 shadow-2xs ${item.isActive ? "" : "opacity-80 bg-gray-50/70"}`}
+              data-testid={`item-row-${item.id}`}
+            >
+              <div className="flex items-start gap-3">
+                <ItemThumb
+                  itemId={item.id}
+                  hasPhoto={!!item.photoFile}
+                  version={item.imageUploadedAt ?? ""}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className={`text-sm font-semibold leading-snug ${item.isActive ? "text-gray-900" : "text-gray-500"}`}>
+                      {item.name}
+                    </p>
+                    <span className="shrink-0 font-mono text-sm font-bold text-gray-900">
+                      ₹{formatPaise(item.pricePaise)}
+                    </span>
+                  </div>
+                  {item.brand ? (
+                    <p className="text-xs text-gray-500">{item.brand}</p>
+                  ) : null}
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500">
+                    {item.categoryName ? <span>{item.categoryName}</span> : null}
+                    {item.barcode ? <span className="font-mono">{item.barcode}</span> : null}
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    <span className="rounded bg-gray-100 px-1.5 py-0.5 text-xs font-medium text-gray-700">
+                      {t("items.stock")}: <span className="font-mono font-semibold" data-testid={`item-stock-${item.id}`}>{formatQty(item.stockMilli)}</span>
+                    </span>
+                    {!item.isActive ? (
+                      <span
+                        className="rounded border border-gray-200 bg-gray-100 px-1.5 py-0.5 text-xs text-gray-600"
+                        data-testid={`item-archived-badge-${item.id}`}
+                      >
+                        {t("items.status_archived")}
+                      </span>
+                    ) : null}
+                    {item.isActive && threshold > 0 && isLowStock(item.stockMilli, threshold) ? (
+                      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">
+                        {t("items.low_stock")}
+                      </span>
+                    ) : null}
+                    {isConnected ? (
+                      <span
+                        data-testid={`item-status-${item.id}`}
+                        className="inline-flex items-center rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-xs font-medium text-gray-700"
+                      >
+                        {item.publishState === "queued" ? t("items.status.pending")
+                          : item.publishState === "live" ? t("items.status.live")
+                          : item.publishState === "local_only" ? t("items.status.local") : t("items.status.hidden")}
+                      </span>
+                    ) : null}
+                  </div>
+                  {isConnected && item.publishState === "queued" && typeof draftProblems[item.id] === "string" && (
+                    <p className="mt-1 text-xs text-amber-800">{draftProblems[item.id]}</p>
+                  )}
+                  {isConnected && item.remoteProductId !== null && billingEdits[String(item.id)] === "local" && (
+                    <p className="mt-1 text-xs text-gray-600" data-testid={`item-billing-only-${item.id}`}>
+                      {t("items.billing_only")}
+                    </p>
+                  )}
+                  {isConnected && item.remoteProductId !== null && billingEdits[String(item.id)] === "send" && (
+                    <p className="mt-1 text-xs text-blue-700" data-testid={`item-sending-${item.id}`}>
+                      {typeof draftProblems[item.id] === "string" ? draftProblems[item.id] : t("items.sending_changes")}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-gray-100 pt-2.5">
+                <Link
+                  to={`/items/${item.id}/edit`}
+                  className="flex-1 rounded-lg bg-blue-50 px-3 py-1.5 text-center text-xs font-semibold text-blue-700 active:bg-blue-100"
+                >
+                  {t("common.edit")}
+                </Link>
+                {canSendItem && item.isActive && item.publishState === "local_only" && !item.variantGroup && (
+                  <button
+                    type="button"
+                    disabled={sendingItem !== null}
+                    className="rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 active:bg-blue-50"
+                    title={t("items.publish_hint")}
+                    onClick={() => void sendLocalItem(item)}
+                    data-testid={`item-publish-${item.id}`}
+                  >
+                    {t("items.send_marketplace")}
+                  </button>
+                )}
+                {canSendItem && item.isActive && item.publishState === "queued" && !hasMarketplaceCategory(item) && (
+                  <button
+                    type="button"
+                    className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 active:bg-amber-100"
+                    onClick={() => setCategoryFor(item)}
+                    data-testid={`item-choose-category-${item.id}`}
+                  >
+                    {t("publish_cat.choose_btn")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void onToggleArchive(item)}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                    item.isActive
+                      ? "border-amber-200 text-amber-700 active:bg-amber-50"
+                      : "border-green-200 text-green-700 active:bg-green-50"
+                  }`}
+                  data-testid={`item-toggle-archive-${item.id}`}
+                >
+                  {item.isActive ? t("items.action_archive") : t("items.action_restore")}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
       ) : (
         <div className="overflow-x-auto rounded-lg">
         <table className="w-full min-w-[56rem] bg-white rounded-lg border border-gray-200 text-sm shadow-sm overflow-hidden">

@@ -4,6 +4,7 @@ import type { AuditLog, User, UserRole } from "@mytowncart-billing/storage";
 import { Badge, Button, Input, Modal, EmptyState, PageHeader } from "../components/ui";
 import { t } from "../i18n";
 import { getRepository } from "../lib/repository";
+import { useIsPhone } from "../lib/phone";
 import { refreshLoginState } from "../lib/roles";
 
 function UserDialog({
@@ -123,6 +124,7 @@ function UserDialog({
 }
 
 export function UsersScreen() {
+  const phone = useIsPhone();
   const [users, setUsers] = useState<User[]>([]);
   const [editing, setEditing] = useState<User | null | undefined>(undefined);
   const [logs, setLogs] = useState<AuditLog[]>([]);
@@ -158,6 +160,39 @@ export function UsersScreen() {
             </Button>
           }
         />
+      ) : phone ? (
+        <div className="space-y-2.5">
+          {users.map((u) => (
+            <div
+              key={u.id}
+              data-testid={`user-row-${u.id}`}
+              className="flex items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white p-3.5 shadow-2xs"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="truncate text-sm font-semibold text-gray-900">{u.name}</span>
+                  <span className="font-mono text-xs text-gray-400">#{u.id}</span>
+                </div>
+                <div className="mt-1.5 flex items-center gap-1.5">
+                  <Badge variant={u.role === "owner" ? "purple" : "blue"}>
+                    {u.role === "owner" ? t("users.role.owner") : t("users.role.cashier")}
+                  </Badge>
+                  <Badge variant={u.isActive ? "green" : "gray"}>
+                    {u.isActive ? "Active" : "Inactive"}
+                  </Badge>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="shrink-0 rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold text-blue-600 active:bg-gray-50"
+                data-testid={`user-edit-${u.id}`}
+                onClick={() => setEditing(u)}
+              >
+                {t("common.edit")}
+              </button>
+            </div>
+          ))}
+        </div>
       ) : (
         <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
           <table className="w-full text-sm">
@@ -206,6 +241,21 @@ export function UsersScreen() {
       <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm" data-testid="audit-log">
         {logs.length === 0 ? (
           <p className="p-3 text-sm text-gray-500">{t("users.audit_empty")}</p>
+        ) : phone ? (
+          <div className="divide-y divide-gray-100">
+            {logs.map((l) => (
+              <div key={l.id} className="p-3 space-y-1 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-gray-900">{l.userName ?? "—"}</span>
+                  <span className="font-mono text-[11px] text-gray-500">
+                    {l.createdAt.slice(0, 16).replace("T", " ")}
+                  </span>
+                </div>
+                <p className="font-medium text-gray-700">{l.action}</p>
+                {l.details ? <p className="text-gray-600 break-words">{l.details}</p> : null}
+              </div>
+            ))}
+          </div>
         ) : (
           <table className="w-full text-sm">
             <tbody className="divide-y divide-gray-100">

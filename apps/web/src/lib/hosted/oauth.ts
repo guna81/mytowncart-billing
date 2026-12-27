@@ -16,10 +16,17 @@
  */
 import { MarketplaceError, scopeNames, type Scope } from "@mytowncart-billing/connector-mytowncart";
 
+import {
+  cancelLoopbackOAuth,
+  closeExternalBrowser,
+  openExternalBrowser,
+  startLoopbackOAuth,
+  waitLoopbackOAuth,
+} from "../android/bridge";
 import { bindCatalogShop, loadConnection, saveConnection } from "../connection";
 import { getConnector, MARKETPLACE_API_URL } from "../marketplace";
 import { idbGet, idbSet } from "./idb";
-import { HOSTED_CLIENT_NAME } from "./mode";
+import { hostedClientName } from "./mode";
 import type { PersistedRepository } from "./persistedRepository";
 import { dataOwner } from "./session";
 import { broadcastTabEvent } from "./tabSync";
@@ -86,7 +93,7 @@ async function getOrRegisterClientId(redirectUri: string): Promise<string> {
   ) {
     return cached.clientId;
   }
-  const { clientId } = await getConnector().registerOAuthClient(HOSTED_CLIENT_NAME, redirectUri);
+  const { clientId } = await getConnector().registerOAuthClient(hostedClientName(), redirectUri);
   await idbSet(CLIENT_CACHE_KEY, {
     apiBaseUrl: MARKETPLACE_API_URL,
     redirectUri,
@@ -215,6 +222,57 @@ export function finishHostedOAuthCallback(
   return inflightCallback;
 }
 
+/**
+ * Run OAuth Authorization Code + PKCE inside the Capacitor Android APK using
+ * an ephemeral 127.0.0.1 loopback listener + Chrome Custom Tab (RFC 8252).
+ */
+export async function startAndroidOAuthSignIn(
+  persisted: PersistedRepository | null,
+): Promise<OAuthCallbackResult> {
+  const { redirectUri } = await startLoopbackOAuth();
+  try {
+    const clientId = await getOrRegisterClientId(redirectUri);
+    const state = generateRandomUrlSafe(24);
+    const codeVerifier = generateRandomUrlSafe(32);
+    const codeChallenge = await computeS256Challenge(codeVerifier);
+
+    await savePendingOAuth({
+      state,
+      codeVerifier,
+      clientId,
+      redirectUri,
+      createdAt: Date.now(),
+    });
+
+    const authorizeUrl = getConnector().buildOAuthAuthorizeUrl({
+      clientId,
+      redirectUri,
+      scopes: OAUTH_SCOPES,
+      state,
+      codeChallenge,
+    });
+
+    const callbackPromise = waitLoopbackOAuth();
+    await openExternalBrowser(authorizeUrl);
+    const cb = await callbackPromise;
+    await closeExternalBrowser();
+
+    return await completeOAuthParams(
+      {
+        code: cb.code ?? null,
+        state: cb.state ?? null,
+        error: cb.error ?? null,
+        errorDescription: cb.errorDescription ?? null,
+      },
+      persisted,
+    );
+  } catch (err) {
+    await cancelLoopbackOAuth().catch(() => {});
+    await closeExternalBrowser().catch(() => {});
+    throw err;
+  }
+}
+
 async function runFinishHostedOAuthCallback(
   persisted: PersistedRepository | null,
 ): Promise<OAuthCallbackResult> {
@@ -226,6 +284,22 @@ async function runFinishHostedOAuthCallback(
 
   // Always clean the URL immediately so a reload never replays the code.
   stripOAuthParamsFromUrl();
+  return completeOAuthParams(
+    { code, state, error: errorParam, errorDescription: errorDesc },
+    persisted,
+  );
+}
+
+async function completeOAuthParams(
+  params: {
+    code: string | null;
+    state: string | null;
+    error: string | null;
+    errorDescription: string | null;
+  },
+  persisted: PersistedRepository | null,
+): Promise<OAuthCallbackResult> {
+  const { code, state, error: errorParam, errorDescription: errorDesc } = params;
   const pending = await takePendingOAuth(state);
 
   if (!pending || state !== pending.state) {

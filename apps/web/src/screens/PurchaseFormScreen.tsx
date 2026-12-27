@@ -6,6 +6,7 @@ import type { Item, Supplier } from "@mytowncart-billing/storage";
 import { Button, Input, Money, PageHeader } from "../components/ui";
 import { t } from "../i18n";
 import { getRepository } from "../lib/repository";
+import { useIsPhone } from "../lib/phone";
 import { useAppStore } from "../store/appStore";
 
 interface FormLine {
@@ -21,6 +22,7 @@ interface FormLine {
 
 export function PurchaseFormScreen() {
   const navigate = useNavigate();
+  const phone = useIsPhone();
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
 
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -174,7 +176,7 @@ export function PurchaseFormScreen() {
         actions={
           <Link
             to="/purchases"
-            className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-semibold text-gray-700 hover:bg-gray-50 transition-colors shadow-2xs"
+            className="max-md:hidden rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-semibold text-gray-700 hover:bg-gray-50 transition-colors shadow-2xs"
           >
             ← {t("common.back")}
           </Link>
@@ -315,21 +317,15 @@ export function PurchaseFormScreen() {
           </div>
         </div>
 
-        {/* Lines Table */}
-        <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
-          <table className="w-full text-sm">
-            <thead className="border-b border-gray-200 bg-gray-50 text-left text-gray-600 font-medium">
-              <tr>
-                <th className="px-3 py-2">{t("print.item")}</th>
-                <th className="px-3 py-2 text-right">{t("common.qty")}</th>
-                <th className="px-3 py-2 text-right">Cost Price (₹)</th>
-                <th className="px-3 py-2 text-right">Tax Rate</th>
-                <th className="px-3 py-2 text-right">{t("common.total")}</th>
-                <th className="px-3 py-2 text-center">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {lines.map((l, idx) => {
+        {/* Lines */}
+        {phone ? (
+          <div className="space-y-2">
+            {lines.length === 0 ? (
+              <div className="rounded-xl border border-gray-200 bg-white p-4 text-center text-sm text-gray-600">
+                No items added yet. Add items using the box above.
+              </div>
+            ) : (
+              lines.map((l, idx) => {
                 const qtyMilli = Math.round(parseFloat(l.qtyUnits || "0") * 1000);
                 const unitCostPaise = parsePaise(l.unitCostRupees || "0") ?? 0;
                 const taxRateBp = Math.round(parseFloat(l.taxRatePct || "0") * 100);
@@ -338,43 +334,98 @@ export function PurchaseFormScreen() {
                 const lineTot = lineSub + lineTax;
 
                 return (
-                  <tr key={idx} data-testid={`purchase-line-${idx}`}>
-                    <td className="px-3 py-2 font-medium text-gray-800">
-                      <div>{l.name}</div>
-                      {l.batchNo && (
-                        <div className="text-xs text-gray-500 font-mono">
-                          Batch: {l.batchNo} {l.expiryDate ? `· Exp: ${l.expiryDate}` : ""}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-3 py-2 text-right font-mono">{l.qtyUnits}</td>
-                    <td className="px-3 py-2 text-right font-mono">₹{l.unitCostRupees}</td>
-                    <td className="px-3 py-2 text-right font-mono">{l.taxRatePct}%</td>
-                    <td className="px-3 py-2 text-right font-medium">
-                      <Money paise={lineTot} />
-                    </td>
-                    <td className="px-3 py-2 text-center">
+                  <div key={idx} data-testid={`purchase-line-${idx}`} className="rounded-xl border border-gray-200 bg-white p-3.5 shadow-2xs space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-gray-900">{l.name}</p>
+                        {l.batchNo ? (
+                          <p className="font-mono text-xs text-gray-500">
+                            Batch: {l.batchNo} {l.expiryDate ? `· Exp: ${l.expiryDate}` : ""}
+                          </p>
+                        ) : null}
+                      </div>
+                      <span className="shrink-0 font-mono text-sm font-bold text-gray-900">
+                        <Money paise={lineTot} />
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-xs text-gray-600">
+                      <span className="font-mono">
+                        {l.qtyUnits} × ₹{l.unitCostRupees} · {l.taxRatePct}% tax
+                      </span>
                       <button
                         type="button"
-                        className="text-xs text-red-600 hover:underline"
+                        className="font-semibold text-red-600 active:underline"
                         onClick={() => removeLine(idx)}
                       >
                         Remove
                       </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        ) : (
+          <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
+            <table className="w-full text-sm">
+              <thead className="border-b border-gray-200 bg-gray-50 text-left text-gray-600 font-medium">
+                <tr>
+                  <th className="px-3 py-2">{t("print.item")}</th>
+                  <th className="px-3 py-2 text-right">{t("common.qty")}</th>
+                  <th className="px-3 py-2 text-right">Cost Price (₹)</th>
+                  <th className="px-3 py-2 text-right">Tax Rate</th>
+                  <th className="px-3 py-2 text-right">{t("common.total")}</th>
+                  <th className="px-3 py-2 text-center">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {lines.map((l, idx) => {
+                  const qtyMilli = Math.round(parseFloat(l.qtyUnits || "0") * 1000);
+                  const unitCostPaise = parsePaise(l.unitCostRupees || "0") ?? 0;
+                  const taxRateBp = Math.round(parseFloat(l.taxRatePct || "0") * 100);
+                  const lineSub = Math.floor((qtyMilli * unitCostPaise) / 1000);
+                  const lineTax = Math.floor((lineSub * taxRateBp + 5000) / 10000);
+                  const lineTot = lineSub + lineTax;
+
+                  return (
+                    <tr key={idx} data-testid={`purchase-line-${idx}`}>
+                      <td className="px-3 py-2 font-medium text-gray-800">
+                        <div>{l.name}</div>
+                        {l.batchNo && (
+                          <div className="text-xs text-gray-500 font-mono">
+                            Batch: {l.batchNo} {l.expiryDate ? `· Exp: ${l.expiryDate}` : ""}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono">{l.qtyUnits}</td>
+                      <td className="px-3 py-2 text-right font-mono">₹{l.unitCostRupees}</td>
+                      <td className="px-3 py-2 text-right font-mono">{l.taxRatePct}%</td>
+                      <td className="px-3 py-2 text-right font-medium">
+                        <Money paise={lineTot} />
+                      </td>
+                      <td className="px-3 py-2 text-center">
+                        <button
+                          type="button"
+                          className="text-xs text-red-600 hover:underline"
+                          onClick={() => removeLine(idx)}
+                        >
+                          Remove
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {lines.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="p-4 text-center text-gray-600">
+                      No items added yet. Add items using the box above.
                     </td>
                   </tr>
-                );
-              })}
-              {lines.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="p-4 text-center text-gray-600">
-                    No items added yet. Add items using the box above.
-                  </td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
-        </div>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+        )}
 
         {/* Totals & Submit */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-4 rounded-lg border border-gray-200">

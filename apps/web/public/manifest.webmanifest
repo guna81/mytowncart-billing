@@ -1,15 +1,53 @@
 {
+  "id": "./",
   "name": "MyTownCart Billing",
   "short_name": "MTC Billing",
-  "description": "Billing for small shops, with encrypted backup to your MyTownCart account.",
+  "description": "Free GST billing and POS for local shops, with encrypted backup to your MyTownCart account.",
+  "lang": "en-IN",
+  "categories": ["business", "finance", "productivity"],
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
   "background_color": "#f3f4f6",
-  "theme_color": "#2563eb",
+  "theme_color": "#1d4ed8",
   "icons": [
-    { "src": "pwa/icon-256.png", "sizes": "256x256", "type": "image/png" },
-    { "src": "pwa/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "brand/logo-mark.svg", "sizes": "any", "type": "image/svg+xml" }
+    { "src": "pwa/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "pwa/icon-256.png", "sizes": "256x256", "type": "image/png", "purpose": "any" },
+    { "src": "pwa/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "pwa/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "pwa/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "brand/logo-mark.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    {
+      "name": "New Bill (POS)",
+      "short_name": "POS",
+      "description": "Open the point-of-sale billing counter",
+      "url": "./#/",
+      "icons": [{ "src": "pwa/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Bills",
+      "short_name": "Bills",
+      "description": "View recent bills and invoices",
+      "url": "./#/bills",
+      "icons": [{ "src": "pwa/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Items",
+      "short_name": "Items",
+      "description": "Manage shop items and prices",
+      "url": "./#/items",
+      "icons": [{ "src": "pwa/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Day-End Closing",
+      "short_name": "Day-End",
+      "description": "Close the cash drawer and review daily summary",
+      "url": "./#/day-end",
+      "icons": [{ "src": "pwa/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
   ]
 }

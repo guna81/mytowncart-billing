@@ -66,6 +66,18 @@ export function lanServerStop(): Promise<LanServerStatus> {
   return invokeCmd<LanServerStatus>("lan_server_stop");
 }
 
+export function lanServerHasPassword(): Promise<boolean> {
+  return invokeCmd<boolean>("lan_server_has_password");
+}
+
+export function lanServerSetPassword(password: string): Promise<void> {
+  return invokeCmd<void>("lan_server_set_password", { password });
+}
+
+export function lanServerOpen(url: string): Promise<void> {
+  return invokeCmd<void>("lan_server_open", { url });
+}
+
 export interface OAuthLoopbackStart {
   sessionId: string;
   redirectUri: string;

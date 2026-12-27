@@ -2,6 +2,7 @@
 //! Embedded Local Web Server (LAN / Mobile POS) for MyTownCart Billing.
 //! Serves the web UI and exposes an HTTP invoke endpoint connected to the local SQLite database.
 
+use crate::lan_access::{Access, Check};
 use std::io::Read;
 use std::net::UdpSocket;
 use std::path::PathBuf;
@@ -27,8 +28,6 @@ pub struct LanServerManager {
     running: Arc<AtomicBool>,
     port: Arc<Mutex<u16>>,
     thread_handle: Mutex<Option<JoinHandle<()>>>,
-    /// Per-start secret required on /api/invoke (sent as `X-MTC-Key`).
-    token: Arc<Mutex<String>>,
 }
 
 impl Default for LanServerManager {
@@ -43,16 +42,14 @@ impl LanServerManager {
             running: Arc::new(AtomicBool::new(false)),
             port: Arc::new(Mutex::new(8080)),
             thread_handle: Mutex::new(None),
-            token: Arc::new(Mutex::new(String::new())),
         }
     }
 
     pub fn status(&self) -> LanServerStatus {
         let running = self.running.load(Ordering::Relaxed);
         let port = *self.port.lock().unwrap_or_else(|e| e.into_inner());
-        let token = self.token.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let urls = if running {
-            compute_server_urls(port, &token)
+            compute_server_urls(port)
         } else {
             Vec::new()
         };
@@ -81,15 +78,18 @@ impl LanServerManager {
     ) -> Result<LanServerStatus, String> {
         let _ = self.stop();
 
+        // Checked before binding, so a shop without a password gets this message.
+        let access = {
+            let conn = state.conn.lock().map_err(|e| e.to_string())?;
+            let hash = crate::lan_access::stored_hash(&conn)?.ok_or("Set a web app password first")?;
+            Access::new(hash)
+        };
+
         let server = Server::http(format!("0.0.0.0:{port}"))
             .map_err(|e| format!("cannot bind web server to port {port}: {e}"))?;
 
         if let Ok(mut p) = self.port.lock() {
             *p = port;
-        }
-        let token = generate_token()?;
-        if let Ok(mut t) = self.token.lock() {
-            *t = token.clone();
         }
         self.running.store(true, Ordering::Relaxed);
 
@@ -98,7 +98,7 @@ impl LanServerManager {
         let app_state_clone = state.clone();
 
         let handle = thread::spawn(move || {
-            run_server_loop(server, running_clone, app_handle_clone, app_state_clone, token);
+            run_server_loop(server, running_clone, app_handle_clone, app_state_clone, access);
         });
 
         if let Ok(mut handle_guard) = self.thread_handle.lock() {
@@ -109,31 +109,13 @@ impl LanServerManager {
     }
 }
 
-fn compute_server_urls(port: u16, token: &str) -> Vec<String> {
+fn compute_server_urls(port: u16) -> Vec<String> {
     let mut urls = Vec::new();
     if let Some(ip) = get_local_ip() {
-        urls.push(format!("http://{ip}:{port}/?key={token}"));
+        urls.push(format!("http://{ip}:{port}/"));
     }
-    urls.push(format!("http://localhost:{port}/?key={token}"));
+    urls.push(format!("http://localhost:{port}/"));
     urls
-}
-
-/// 128-bit random access key, hex-encoded. A fresh key is issued on every start.
-fn generate_token() -> Result<String, String> {
-    let mut buf = [0u8; 16];
-    getrandom::fill(&mut buf).map_err(|e| format!("cannot generate LAN access key: {e}"))?;
-    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
-}
-
-fn token_matches(provided: &str, expected: &str) -> bool {
-    if expected.is_empty() || provided.len() != expected.len() {
-        return false;
-    }
-    provided
-        .bytes()
-        .zip(expected.bytes())
-        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-        == 0
 }
 
 fn get_local_ip() -> Option<String> {
@@ -147,12 +129,12 @@ fn run_server_loop(
     running: Arc<AtomicBool>,
     app_handle: tauri::AppHandle,
     state: AppState,
-    token: String,
+    access: Access,
 ) {
     while running.load(Ordering::Relaxed) {
         match server.recv_timeout(Duration::from_millis(200)) {
             Ok(Some(request)) => {
-                handle_http_request(request, &app_handle, &state, &token);
+                handle_http_request(request, &app_handle, &state, &access);
             }
             Ok(None) => {}
             Err(e) => {
@@ -167,7 +149,7 @@ fn handle_http_request(
     mut request: Request,
     app_handle: &tauri::AppHandle,
     state: &AppState,
-    token: &str,
+    access: &Access,
 ) {
     let url_str = request.url().to_string();
     let path = url_str.split('?').next().unwrap_or("").trim_start_matches('/');
@@ -194,10 +176,23 @@ fn handle_http_request(
         return;
     }
 
+    // Lets the browser test a password before it loads the app.
+    if path == "api/auth" {
+        let provided = request.headers().iter().find(|h| h.field.equiv("X-MTC-Key"))
+            .map(|h| h.value.as_str()).unwrap_or("");
+        let status = match access.check(provided) {
+            Check::Ok => 204,
+            Check::Wrong => 401,
+            Check::Locked => 429,
+        };
+        let _ = request.respond(Response::empty(status));
+        return;
+    }
+
     if path == "api/marketplace/connection" || path.starts_with("api/marketplace/proxy/") {
         let provided = request.headers().iter().find(|h| h.field.equiv("X-MTC-Key"))
             .map(|h| h.value.as_str()).unwrap_or("");
-        if !token_matches(provided, token) {
+        if access.check(provided) != Check::Ok {
             let _ = request.respond(Response::from_string("Unauthorized").with_status_code(401));
             return;
         }
@@ -221,22 +216,11 @@ fn handle_http_request(
         return;
     }
 
-    // Photo direct endpoint: /api/photos/{itemId}?key=TOKEN (an <img> tag cannot send headers)
+    // Photo direct endpoint: /api/photos/{itemId}
     if let Some(id_str) = path.strip_prefix("api/photos/") {
-        let from_query = url_str
-            .split_once('?')
-            .map(|(_, q)| q)
-            .unwrap_or("")
-            .split('&')
-            .find_map(|kv| kv.strip_prefix("key="))
-            .unwrap_or("");
-        let from_header = request
-            .headers()
-            .iter()
-            .find(|h| h.field.equiv("X-MTC-Key"))
-            .map(|h| h.value.as_str().to_string())
-            .unwrap_or_default();
-        if !token_matches(from_query, token) && !token_matches(&from_header, token) {
+        let provided = request.headers().iter().find(|h| h.field.equiv("X-MTC-Key"))
+            .map(|h| h.value.as_str()).unwrap_or("");
+        if access.check(provided) != Check::Ok {
             let _ = request.respond(Response::from_string("Unauthorized").with_status_code(401));
             return;
         }
@@ -269,7 +253,7 @@ fn handle_http_request(
             .find(|h| h.field.equiv("X-MTC-Key"))
             .map(|h| h.value.as_str().to_string())
             .unwrap_or_default();
-        if !token_matches(&provided, token) {
+        if access.check(&provided) != Check::Ok {
             let _ = request.respond(Response::from_string("Unauthorized").with_status_code(401));
             return;
         }
@@ -598,6 +582,8 @@ fn mime_for_path(path: &str) -> &'static str {
         "application/javascript; charset=utf-8"
     } else if path.ends_with(".css") {
         "text/css; charset=utf-8"
+    } else if path.ends_with(".wasm") {
+        "application/wasm"
     } else if path.ends_with(".svg") {
         "image/svg+xml"
     } else if path.ends_with(".png") {
@@ -958,6 +944,9 @@ pub fn dispatch_invoke(
         }
         "get_app_setting" => {
             let key: String = get_arg(&args, "key", "key")?;
+            if key == "lan.password" {
+                return Err("host-only setting".to_string());
+            }
             let conn = state.conn.lock().map_err(|e| e.to_string())?;
             let val = sync::get_setting(&conn, &key)?;
             serde_json::to_value(val).map_err(|e| e.to_string())
@@ -965,6 +954,9 @@ pub fn dispatch_invoke(
         "set_app_setting" => {
             let key: String = get_arg(&args, "key", "key")?;
             let val: Option<String> = get_opt_arg(&args, "value", "value")?;
+            if key == "lan.password" {
+                return Err("host-only setting".to_string());
+            }
             let conn = state.conn.lock().map_err(|e| e.to_string())?;
             state.auth.authorize_setting(&conn, &key, session)?;
             sync::set_setting(&conn, &key, val)?;
@@ -1085,20 +1077,9 @@ mod tests {
 
     #[test]
     fn test_compute_server_urls() {
-        let urls = compute_server_urls(9090, "abc");
+        let urls = compute_server_urls(9090);
         assert!(!urls.is_empty());
-        assert!(urls.iter().any(|u| u == "http://localhost:9090/?key=abc"));
-    }
-
-    #[test]
-    fn access_key_is_random_hex_and_compared_exactly() {
-        let a = generate_token().unwrap();
-        let b = generate_token().unwrap();
-        assert_eq!(a.len(), 32);
-        assert_ne!(a, b);
-        assert!(token_matches(&a, &a));
-        assert!(!token_matches(&a, &b));
-        assert!(!token_matches("", ""));
+        assert!(urls.iter().any(|u| u == "http://localhost:9090/"));
     }
 
     /// The browser client sends exactly the argument names the desktop commands use.

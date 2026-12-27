@@ -49,6 +49,11 @@ import { getRepository } from "../lib/repository";
 import { useAppStore } from "../store/appStore";
 import { confirmAction } from "../lib/shell";
 import { draftBill } from "../print/draft";
+import { BarcodeScanner } from "../components/BarcodeScanner";
+import { ScanButton } from "../components/ScanButton";
+import { isPhone } from "../lib/phone";
+import { useIsOwner } from "../lib/roles";
+import { useNavigate } from "react-router-dom";
 
 type Line = BillLineInput & {
   key: string;
@@ -78,8 +83,13 @@ const DISPATCH_KEYS = [
 
 let lineSeq = 1;
 
+// Phones only: a mistapped bottom tab must not throw away the bill in progress.
+let phoneDraft: { lines: Line[]; customerId: number | null } = { lines: [], customerId: null };
+
 const errMsg = (err: unknown): string =>
   err instanceof Error ? err.message : String(err);
+
+const noShortcut = (label: string): string => (isPhone() ? label.replace(/\s*\(F\d\)/, "") : label);
 
 export function PosScreen() {
   const profile = useAppStore((s) => s.profile);
@@ -114,7 +124,7 @@ export function PosScreen() {
   const [heldItem, setHeldItem] = useState<HeldBill | null>(null);
   const [heldError, setHeldError] = useState<string | null>(null);
 
-  const [lines, setLines] = useState<Line[]>([]);
+  const [lines, setLines] = useState<Line[]>(() => (isPhone() ? phoneDraft.lines : []));
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<Item[]>([]);
   const [highlightIndex, setHighlightIndex] = useState(-1);
@@ -131,7 +141,18 @@ export function PosScreen() {
   const [billDiscountStr, setBillDiscountStr] = useState("");
   const [roundOffEnabled, setRoundOffEnabled] = useState(true);
 
-  const [customerId, setCustomerId] = useState<number | null>(null);
+  const [customerId, setCustomerId] = useState<number | null>(() => (isPhone() ? phoneDraft.customerId : null));
+  useEffect(() => {
+    phoneDraft = { lines, customerId };
+  }, [lines, customerId]);
+  const [payOpen, setPayOpen] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [lastScan, setLastScan] = useState<{ added?: string; unknown?: string }>({});
+  const navigate = useNavigate();
+  const isOwner = useIsOwner();
+  useEffect(() => {
+    if (lines.length === 0) setPayOpen(false);
+  }, [lines.length]);
   const [customerLoyaltyBalance, setCustomerLoyaltyBalance] = useState(0);
   const [redeemedPoints, setRedeemedPoints] = useState(0);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -143,6 +164,8 @@ export function PosScreen() {
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const focusScan = useCallback(() => {
+    // On a phone, focusing would pop the keyboard over the bill.
+    if (isPhone()) return;
     scanRef.current?.focus();
     scanRef.current?.select();
   }, []);
@@ -407,7 +430,13 @@ export function PosScreen() {
     }
   };
 
-  const onScan = async (value: string) => {
+  const onCameraCode = async (code: string) => {
+    setNotice(null);
+    setLastScan({});
+    await onScan(code, true);
+  };
+
+  const onScan = async (value: string, fromCamera = false) => {
     const trimmed = value.trim();
     if (!trimmed) return;
     const repo = getRepository();
@@ -420,7 +449,7 @@ export function PosScreen() {
         scanQtyMilli = multi.packQtyMilli;
       }
     }
-    if (!item) {
+    if (!item && !fromCamera) {
       const matches = await repo.listItems({ search: trimmed, activeOnly: true });
       if (matches.length === 1) item = matches[0]!;
       else if (matches.length > 1) {
@@ -433,10 +462,12 @@ export function PosScreen() {
     }
     if (!item) {
       setNotice({ kind: "error", text: t("pos.not_found", { query: trimmed }) });
+      if (fromCamera) setLastScan({ unknown: trimmed });
       return;
     }
     const ok = await addItem(item, scanQtyMilli);
     if (ok) {
+      if (fromCamera) setLastScan({ added: item.name });
       setNotice(null);
       setQuery("");
       setSuggestions([]);
@@ -686,14 +717,14 @@ export function PosScreen() {
   };
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] items-start" onKeyDown={onKeyDown}>
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] items-start max-md:pb-20" onKeyDown={onKeyDown}>
       <div className="min-w-0">
         <div className="relative mb-3 flex gap-2">
           <div className="relative flex-1">
             <input
               ref={scanRef}
               className="w-full rounded border border-gray-300 px-3 py-2 text-sm shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-              placeholder={t("pos.scan_ph")}
+              placeholder={noShortcut(t("pos.scan_ph"))}
               data-testid="pos-scan"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -763,6 +794,40 @@ export function PosScreen() {
             ) : null}
           </div>
 
+          <ScanButton
+            testId="pos-camera"
+            onCode={(code) => void onCameraCode(code)}
+            onLive={() => {
+              setLastScan({});
+              setNotice(null);
+              setScanning(true);
+            }}
+          />
+          {scanning ? (
+            <BarcodeScanner
+              onCode={onCameraCode}
+              onClose={() => setScanning(false)}
+              footer={
+                lastScan.added || notice ? (
+                  <div className="space-y-2">
+                    {lastScan.added ? <p className="font-semibold text-green-300">{t("scan.added", { name: lastScan.added })}</p> : null}
+                    {notice ? <p className={notice.kind === "ok" ? "text-green-300" : "text-red-300"}>{notice.text}</p> : null}
+                    {lastScan.unknown && isOwner ? (
+                      <button
+                        type="button"
+                        data-testid="scanner-add-item"
+                        className="h-11 rounded-lg bg-white px-4 font-semibold text-gray-900"
+                        onClick={() => navigate(`/items/new?barcode=${encodeURIComponent(lastScan.unknown!)}`)}
+                      >
+                        {t("scan.add_item")}
+                      </button>
+                    ) : null}
+                    <p>₹{formatPaise(bill.totalPaise)}</p>
+                  </div>
+                ) : undefined
+              }
+            />
+          ) : null}
           <button
             type="button"
             disabled={busy || lines.length === 0}
@@ -772,9 +837,23 @@ export function PosScreen() {
             data-testid="pos-hold"
             onClick={() => void hold()}
           >
-            {t("pos.hold")}
+            {noShortcut(t("pos.hold"))}
           </button>
         </div>
+
+        {!scanning && lastScan.added ? (
+          <p className="mb-3 rounded bg-green-50 px-3 py-2 text-sm text-green-700">{t("scan.added", { name: lastScan.added })}</p>
+        ) : null}
+        {!scanning && lastScan.unknown && isOwner ? (
+          <button
+            type="button"
+            data-testid="pos-add-unknown"
+            className="mb-3 h-11 w-full rounded-lg border border-blue-600 bg-blue-50 text-sm font-semibold text-blue-700"
+            onClick={() => navigate(`/items/new?barcode=${encodeURIComponent(lastScan.unknown!)}`)}
+          >
+            {t("scan.add_item")}
+          </button>
+        ) : null}
 
         {notice ? (
           <p
@@ -797,8 +876,8 @@ export function PosScreen() {
           />
         ) : (
           <div className="overflow-x-auto min-w-0 rounded-xl border border-gray-200 bg-white shadow-sm">
-            <table className="w-full text-sm">
-              <thead>
+            <table className="w-full text-sm max-md:block">
+              <thead className="max-md:hidden">
                 <tr className="border-b border-gray-200 bg-gray-50 text-left font-semibold text-gray-700">
                   <th className="px-3 py-2.5">{t("print.item")}</th>
                   <th className="px-3 py-2.5 text-right">{t("common.qty")}</th>
@@ -808,19 +887,19 @@ export function PosScreen() {
                   <th className="px-3 py-2.5" />
                 </tr>
               </thead>
-            <tbody>
+            <tbody className="max-md:block">
               {bill.lines.map((l, index) => {
                 const line = lines[index]!;
                 return (
-                  <tr key={line.key} className="border-b border-gray-100 last:border-0 hover:bg-gray-50">
-                    <td className="px-3 py-2">
+                  <tr key={line.key} className="border-b border-gray-100 last:border-0 hover:bg-gray-50 max-md:grid max-md:grid-cols-2 max-md:items-center max-md:gap-x-3 max-md:py-2">
+                    <td className="px-3 py-2 max-md:col-span-2">
                       <div className="font-medium text-gray-900 flex items-center gap-1.5">
                         <span>{l.name}</span>
                         <input
                           list="pos-common-units"
                           aria-label={`${t("doc.toggle.unit")} ${l.name}`}
                           data-testid={`pos-unit-${line.itemId}`}
-                          className="w-14 rounded border border-gray-200 bg-gray-50 px-1 py-0.5 text-[10px] font-semibold text-gray-700 focus:border-blue-500 focus:bg-white focus:outline-none"
+                          className="w-14 max-md:w-20 rounded border border-gray-200 bg-gray-50 px-1 py-0.5 text-[10px] font-semibold text-gray-700 focus:border-blue-500 focus:bg-white focus:outline-none"
                           value={line.unit ?? resolveUnitLabel(line.unitKind ?? "count")}
                           onChange={(e) => setLineUnit(line.key, e.target.value)}
                         />
@@ -859,20 +938,21 @@ export function PosScreen() {
                         </div>
                       )}
                     </td>
-                    <td className="px-3 py-2 text-right">
-                      <div className="flex items-center justify-end gap-1">
+                    <td className="px-3 py-2 text-right max-md:col-span-2">
+                      <div className="flex items-center justify-end gap-1 max-md:justify-start max-md:gap-2">
                         <button
                           type="button"
                           aria-label="Decrease quantity"
-                          className="flex h-6 w-6 items-center justify-center rounded border border-gray-300 bg-gray-50 text-xs font-bold text-gray-700 hover:bg-gray-100"
+                          className="flex h-6 w-6 max-md:h-11 max-md:w-11 max-md:text-lg items-center justify-center rounded border border-gray-300 bg-gray-50 text-xs font-bold text-gray-700 hover:bg-gray-100"
                           onClick={() => stepQty(line.key, -1000)}
                         >
                           −
                         </button>
                         <input
                           key={`${line.key}-${l.qtyMilli}`}
-                          className="w-16 rounded border border-gray-300 px-1.5 py-1 text-center text-sm font-medium"
+                          className="w-16 max-md:w-20 max-md:h-11 rounded border border-gray-300 px-1.5 py-1 text-center text-sm font-medium"
                           data-testid={`pos-qty-${line.itemId}`}
+                          inputMode="decimal"
                           defaultValue={formatQty(l.qtyMilli)}
                           onBlur={(e) => setQty(line.key, e.target.value)}
                           onKeyDown={(e) => {
@@ -884,17 +964,19 @@ export function PosScreen() {
                         <button
                           type="button"
                           aria-label="Increase quantity"
-                          className="flex h-6 w-6 items-center justify-center rounded border border-gray-300 bg-gray-50 text-xs font-bold text-gray-700 hover:bg-gray-100"
+                          className="flex h-6 w-6 max-md:h-11 max-md:w-11 max-md:text-lg items-center justify-center rounded border border-gray-300 bg-gray-50 text-xs font-bold text-gray-700 hover:bg-gray-100"
                           onClick={() => stepQty(line.key, 1000)}
                         >
                           +
                         </button>
                       </div>
                     </td>
-                    <td className="px-3 py-2 text-right text-gray-700">
+                    <td className="px-3 py-2 text-right text-gray-700 max-md:text-left">
+                      <span className="block text-xs text-gray-500 md:hidden">{t("common.price")}</span>
                       <input
+                        inputMode="decimal"
                         key={`${line.key}-rate-${line.unitPricePaise}`}
-                        className="w-20 rounded border border-gray-300 px-2 py-1 text-right text-sm text-gray-900 focus:border-blue-500 focus:outline-none"
+                        className="w-20 max-md:w-full max-md:h-11 rounded border border-gray-300 px-2 py-1 text-right text-sm text-gray-900 focus:border-blue-500 focus:outline-none"
                         aria-label={`${t("common.price")} ${l.name}`}
                         data-testid={`pos-rate-${line.itemId}`}
                         defaultValue={formatPaise(line.unitPricePaise)}
@@ -906,9 +988,11 @@ export function PosScreen() {
                         }}
                       />
                     </td>
-                    <td className="px-3 py-2 text-right">
+                    <td className="px-3 py-2 text-right max-md:text-left">
+                      <span className="block text-xs text-gray-500 md:hidden">{t("pos.line_discount")}</span>
                       <input
-                        className="w-16 rounded border border-gray-300 px-2 py-1 text-right text-sm text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:outline-none"
+                        inputMode="decimal"
+                        className="max-md:w-full max-md:h-11 w-16 rounded border border-gray-300 px-2 py-1 text-right text-sm text-gray-900 placeholder-gray-400 focus:border-blue-500 focus:outline-none"
                         placeholder="0"
                         data-testid={`pos-disc-${line.itemId}`}
                         defaultValue={line.discountPaise ? formatPaise(line.discountPaise) : ""}
@@ -920,13 +1004,13 @@ export function PosScreen() {
                         }}
                       />
                     </td>
-                    <td className="px-3 py-2 text-right font-medium text-gray-900">
+                    <td className="px-3 py-2 text-right font-medium text-gray-900 max-md:text-left max-md:text-base">
                       ₹{formatPaise(l.totalPaise)}
                     </td>
                     <td className="px-3 py-2 text-right">
                       <button
                         type="button"
-                        className="text-sm font-medium text-red-600 hover:text-red-800 hover:underline"
+                        className="text-sm font-medium text-red-600 hover:text-red-800 hover:underline max-md:h-11 max-md:px-2"
                         onClick={() => removeLine(line.key)}
                       >
                         {t("pos.remove_line")}
@@ -988,7 +1072,22 @@ export function PosScreen() {
         </div>
       </div>
 
-      <aside className="flex flex-col rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)]">
+      <aside
+        className={`flex flex-col rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] ${
+          payOpen ? "max-md:fixed max-md:inset-0 max-md:z-[45] max-md:rounded-none max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]" : "max-md:hidden"
+        }`}
+        data-testid="pos-pay-panel"
+      >
+        <div className="md:hidden flex items-center border-b border-gray-200 px-3 py-2">
+          <button type="button" className="h-11 text-sm font-semibold text-blue-700" data-testid="pos-pay-back" onClick={() => setPayOpen(false)}>
+            ← {t("pos.back_to_cart")}
+          </button>
+        </div>
+        {notice ? (
+          <p className={`md:hidden px-3 py-2 text-sm ${notice.kind === "ok" ? "bg-green-50 text-green-700" : "bg-red-50 text-red-700"}`}>
+            {notice.text}
+          </p>
+        ) : null}
         {/* Scrollable Configuration & Details Area */}
         <div className="relative flex-1 min-h-0 flex flex-col">
           <div className="flex-1 overflow-y-auto p-3 space-y-3">
@@ -1444,7 +1543,7 @@ export function PosScreen() {
             className="w-full rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
             onClick={() => void save(true)}
           >
-            {t("pos.save_print")}
+            {noShortcut(t("pos.save_print"))}
           </button>
           <div className="flex gap-2">
             <button
@@ -1469,6 +1568,20 @@ export function PosScreen() {
           </div>
         </div>
       </aside>
+
+      {lines.length > 0 && !payOpen ? (
+        <div className="md:hidden fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-30 border-t border-gray-200 bg-white p-2">
+          <button
+            type="button"
+            data-testid="pos-mobile-pay"
+            className="flex h-12 w-full items-center justify-between rounded-lg bg-blue-600 px-4 text-base font-bold text-white"
+            onClick={() => setPayOpen(true)}
+          >
+            <span>₹{formatPaise(bill.totalPaise)}</span>
+            <span>{t("pos.pay")} →</span>
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

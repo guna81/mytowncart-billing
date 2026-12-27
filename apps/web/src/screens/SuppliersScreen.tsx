@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { Supplier } from "@mytowncart-billing/storage";
 import { t } from "../i18n";
 import { getRepository } from "../lib/repository";
+import { useIsPhone } from "../lib/phone";
 import { Button, Input, Modal, EmptyState, PageHeader } from "../components/ui";
 import { confirmAction } from "../lib/shell";
 
@@ -102,6 +103,7 @@ function SupplierDialog({
 }
 
 export function SuppliersScreen() {
+  const phone = useIsPhone();
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<Supplier | null | undefined>(undefined);
@@ -173,6 +175,41 @@ export function SuppliersScreen() {
             </Button>
           }
         />
+      ) : phone ? (
+        <div className="space-y-2.5">
+          {suppliers.map((s) => (
+            <div
+              key={s.id}
+              data-testid={`supplier-row-${s.id}`}
+              className="rounded-xl border border-gray-200 bg-white p-3.5 shadow-2xs"
+            >
+              <p className="text-base font-semibold text-gray-900">{s.name}</p>
+              <div className="mt-1 space-y-0.5 text-xs text-gray-600">
+                {s.phone ? <p className="font-mono">{s.phone}</p> : null}
+                {s.gstin ? <p className="font-mono text-gray-500">GSTIN: {s.gstin}</p> : null}
+                {s.address ? <p className="text-gray-500">{s.address}</p> : null}
+              </div>
+              <div className="mt-3 flex items-center gap-2 border-t border-gray-100 pt-2.5">
+                <button
+                  type="button"
+                  className="flex-1 rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold text-blue-600 active:bg-gray-50"
+                  data-testid={`supplier-edit-${s.id}`}
+                  onClick={() => setEditing(s)}
+                >
+                  {t("common.edit")}
+                </button>
+                <button
+                  type="button"
+                  className="rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-600 active:bg-red-50"
+                  data-testid={`supplier-delete-${s.id}`}
+                  onClick={() => void onDelete(s)}
+                >
+                  {t("common.delete")}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
       ) : (
         <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
           <table className="w-full text-sm">

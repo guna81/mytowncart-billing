@@ -25,13 +25,13 @@ LAN. Run these on a **copy** of real shop data (Settings → Backup first).
 
 ## 3. LAN browser (second device)
 
-1. Settings → LAN server → start. Open the shown address (it contains `?key=`) on a phone.
-2. Expect: the page loads, asks for a PIN, and the key disappears from the address bar.
-3. Open the same address **without** `?key=` in a private tab. Expect: data calls fail with 401.
+1. Settings → LAN server → set a password, start. Open the shown address on a phone.
+2. Expect: it asks for the password, then a PIN. Reload: no password prompt.
+3. Open the address in a private tab and type a wrong password. Expect: refused.
 4. Log in as a cashier on the phone and make a bill. Expect: works.
 5. As the cashier, try to void a bill (e.g. from another tab's console or an old page).
    Expect: "needs the owner".
-6. Stop and restart the LAN server. Expect: the old link stops working; the new one works.
+6. Save a new password while running. Expect: the phone asks for the new one.
 
 ## 4. Billing numbers
 

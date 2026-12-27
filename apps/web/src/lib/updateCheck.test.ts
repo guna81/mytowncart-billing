@@ -7,6 +7,7 @@ import {
   parseVersion,
   STORAGE_KEY_LAST_AT,
   STORAGE_KEY_LATEST,
+  DOWNLOAD_PAGE_URL,
 } from "./updateCheck";
 
 describe("updateCheck - version parsing & comparison", () => {
@@ -54,39 +55,30 @@ describe("updateCheck - version parsing & comparison", () => {
 });
 
 describe("updateCheck - fetchLatestRelease", () => {
-  it("returns { tag, url } on 200 with valid GitHub release url", async () => {
+  it("returns { tag, url } on 200 with a tag", async () => {
     const mockFetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
-        tag_name: "v0.2.0",
-        html_url: "https://github.com/guna81/mytowncart-billing/releases/tag/v0.2.0",
+        tag: "v0.2.0",
       }),
     });
 
     const res = await fetchLatestRelease(mockFetch as unknown as typeof fetch);
     expect(res).toEqual({
       tag: "v0.2.0",
-      url: "https://github.com/guna81/mytowncart-billing/releases/tag/v0.2.0",
+      url: DOWNLOAD_PAGE_URL,
     });
     expect(mockFetch).toHaveBeenCalledWith(
-      "https://api.github.com/repos/guna81/mytowncart-billing/releases/latest",
+      "https://billing.mytowncart.com/release.json",
       expect.objectContaining({
-        headers: { Accept: "application/vnd.github+json" },
+        cache: "no-cache",
       }),
     );
   });
 
-  it("returns null when html_url is not a GitHub release url", async () => {
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        tag_name: "v0.2.0",
-        html_url: "https://malicious-site.com/download",
-      }),
-    });
-
-    const res = await fetchLatestRelease(mockFetch as unknown as typeof fetch);
-    expect(res).toBeNull();
+  it("returns null when the response has no tag", async () => {
+    const mockFetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    expect(await fetchLatestRelease(mockFetch as unknown as typeof fetch)).toBeNull();
   });
 
   it("returns null on 404 / 403 / non-200 status without throwing", async () => {
@@ -134,8 +126,7 @@ describe("updateCheck - checkForUpdate workflow", () => {
     const mockFetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
-        tag_name: "v0.2.0",
-        html_url: "https://github.com/guna81/mytowncart-billing/releases/tag/v0.2.0",
+        tag: "v0.2.0",
       }),
     });
 
@@ -148,14 +139,14 @@ describe("updateCheck - checkForUpdate workflow", () => {
 
     expect(result.available).toBe(true);
     expect(result.tag).toBe("v0.2.0");
-    expect(result.url).toBe("https://github.com/guna81/mytowncart-billing/releases/tag/v0.2.0");
+    expect(result.url).toBe(DOWNLOAD_PAGE_URL);
     expect(result.failed).toBe(false);
     expect(result.checkedAt).toBe(1000000);
 
     expect(storage.getItem(STORAGE_KEY_LAST_AT)).toBe("1000000");
     expect(JSON.parse(storage.getItem(STORAGE_KEY_LATEST)!)).toEqual({
       tag: "v0.2.0",
-      url: "https://github.com/guna81/mytowncart-billing/releases/tag/v0.2.0",
+      url: DOWNLOAD_PAGE_URL,
     });
   });
 
@@ -164,8 +155,7 @@ describe("updateCheck - checkForUpdate workflow", () => {
     const mockFetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
-        tag_name: "v0.1.0",
-        html_url: "https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.0",
+        tag: "v0.1.0",
       }),
     });
 
@@ -205,7 +195,7 @@ describe("updateCheck - checkForUpdate workflow", () => {
       STORAGE_KEY_LATEST,
       JSON.stringify({
         tag: "v0.3.0",
-        url: "https://github.com/guna81/mytowncart-billing/releases/tag/v0.3.0",
+        url: DOWNLOAD_PAGE_URL,
       }),
     );
 
@@ -223,7 +213,7 @@ describe("updateCheck - checkForUpdate workflow", () => {
     expect(mockFetch).not.toHaveBeenCalled();
     expect(result.available).toBe(true);
     expect(result.tag).toBe("v0.3.0");
-    expect(result.url).toBe("https://github.com/guna81/mytowncart-billing/releases/tag/v0.3.0");
+    expect(result.url).toBe(DOWNLOAD_PAGE_URL);
     expect(result.checkedAt).toBe(t0);
     expect(result.failed).toBe(false);
   });
@@ -236,15 +226,14 @@ describe("updateCheck - checkForUpdate workflow", () => {
       STORAGE_KEY_LATEST,
       JSON.stringify({
         tag: "v0.2.0",
-        url: "https://github.com/guna81/mytowncart-billing/releases/tag/v0.2.0",
+        url: DOWNLOAD_PAGE_URL,
       }),
     );
 
     const mockFetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
-        tag_name: "v0.4.0",
-        html_url: "https://github.com/guna81/mytowncart-billing/releases/tag/v0.4.0",
+        tag: "v0.4.0",
       }),
     });
 
@@ -276,8 +265,7 @@ describe("updateCheck - checkForUpdate workflow", () => {
     const mockFetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
-        tag_name: "v0.5.0",
-        html_url: "https://github.com/guna81/mytowncart-billing/releases/tag/v0.5.0",
+        tag: "v0.5.0",
       }),
     });
 

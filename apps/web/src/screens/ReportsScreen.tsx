@@ -19,19 +19,15 @@ import { Link } from "react-router-dom";
 import { SalesTrendChart } from "../components/charts/SalesTrendChart";
 import { t, type I18nKey } from "../i18n";
 import { paymentModeLabel } from "../lib/labels";
+import { downloadTextFile } from "../lib/downloadFile";
 import { getRepository } from "../lib/repository";
 import { formatDate } from "../lib/formatDate";
+import { useIsPhone } from "../lib/phone";
 import { useAppStore } from "../store/appStore";
 import { EmptyState, PageHeader } from "../components/ui";
 
 function downloadText(filename: string, text: string): void {
-  const blob = new Blob([text], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  downloadTextFile(filename, text, "text/csv;charset=utf-8");
 }
 
 /** Default range: the last 30 days, inclusive of today. */
@@ -92,6 +88,7 @@ interface ItemProfitRow {
 }
 
 export function ReportsScreen() {
+  const phone = useIsPhone();
   const profile = useAppStore((s) => s.profile);
   const dataVersion = useAppStore((s) => s.dataVersion);
   const [range, setRange] = useState(defaultRange);
@@ -437,35 +434,62 @@ export function ReportsScreen() {
               </div>
             </div>
 
-            {/* Item Breakdown Table */}
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm" data-testid="reports-profit-table">
-                <thead>
-                  <tr className="border-b border-gray-200 text-xs font-semibold text-gray-600">
-                    <th className="py-2 px-3">{t("print.item")}</th>
-                    <th className="py-2 px-3 text-right">{t("reports.qty_sold")}</th>
-                    <th className="py-2 px-3 text-right">Revenue</th>
-                    <th className="py-2 px-3 text-right">{t("purchases.cost_price")}</th>
-                    <th className="py-2 px-3 text-right">{t("reports.cogs")}</th>
-                    <th className="py-2 px-3 text-right">{t("reports.gross_profit")}</th>
-                    <th className="py-2 px-3 text-right">{t("reports.margin_pct")}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100 text-xs">
-                  {profitRows.map((r) => (
-                    <tr key={r.key} className="hover:bg-gray-50/50">
-                      <td className="py-2.5 px-3 font-medium text-gray-800">{r.name}</td>
-                      <td className="py-2.5 px-3 text-right text-gray-600">{formatQty(r.qtyMilli)}</td>
-                      <td className="py-2.5 px-3 text-right font-medium text-gray-700">₹{formatPaise(r.revenuePaise)}</td>
-                      <td className="py-2.5 px-3 text-right text-gray-600">₹{formatPaise(r.unitCostPaise)}</td>
-                      <td className="py-2.5 px-3 text-right text-amber-700">₹{formatPaise(r.cogsPaise)}</td>
-                      <td className="py-2.5 px-3 text-right font-semibold text-green-700">₹{formatPaise(r.grossProfitPaise)}</td>
-                      <td className="py-2.5 px-3 text-right font-semibold text-blue-700">{r.marginPct}%</td>
+            {/* Item Breakdown */}
+            {phone ? (
+              <div className="space-y-2" data-testid="reports-profit-table">
+                {profitRows.map((r) => (
+                  <div key={r.key} className="rounded-lg border border-gray-200 bg-gray-50/50 p-3 space-y-1.5 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-semibold text-gray-900">{r.name}</span>
+                      <span className="shrink-0 font-mono font-semibold text-blue-700">{r.marginPct}%</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 rounded bg-white p-2 text-center border border-gray-100 font-mono">
+                      <div>
+                        <span className="block font-sans text-[10px] text-gray-500">{t("reports.qty_sold")}</span>
+                        <span className="text-gray-800">{formatQty(r.qtyMilli)}</span>
+                      </div>
+                      <div>
+                        <span className="block font-sans text-[10px] text-gray-500">Revenue</span>
+                        <span className="text-gray-800">₹{formatPaise(r.revenuePaise)}</span>
+                      </div>
+                      <div>
+                        <span className="block font-sans text-[10px] text-gray-500">{t("reports.gross_profit")}</span>
+                        <span className="font-semibold text-green-700">₹{formatPaise(r.grossProfitPaise)}</span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm" data-testid="reports-profit-table">
+                  <thead>
+                    <tr className="border-b border-gray-200 text-xs font-semibold text-gray-600">
+                      <th className="py-2 px-3">{t("print.item")}</th>
+                      <th className="py-2 px-3 text-right">{t("reports.qty_sold")}</th>
+                      <th className="py-2 px-3 text-right">Revenue</th>
+                      <th className="py-2 px-3 text-right">{t("purchases.cost_price")}</th>
+                      <th className="py-2 px-3 text-right">{t("reports.cogs")}</th>
+                      <th className="py-2 px-3 text-right">{t("reports.gross_profit")}</th>
+                      <th className="py-2 px-3 text-right">{t("reports.margin_pct")}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 text-xs">
+                    {profitRows.map((r) => (
+                      <tr key={r.key} className="hover:bg-gray-50/50">
+                        <td className="py-2.5 px-3 font-medium text-gray-800">{r.name}</td>
+                        <td className="py-2.5 px-3 text-right text-gray-600">{formatQty(r.qtyMilli)}</td>
+                        <td className="py-2.5 px-3 text-right font-medium text-gray-700">₹{formatPaise(r.revenuePaise)}</td>
+                        <td className="py-2.5 px-3 text-right text-gray-600">₹{formatPaise(r.unitCostPaise)}</td>
+                        <td className="py-2.5 px-3 text-right text-amber-700">₹{formatPaise(r.cogsPaise)}</td>
+                        <td className="py-2.5 px-3 text-right font-semibold text-green-700">₹{formatPaise(r.grossProfitPaise)}</td>
+                        <td className="py-2.5 px-3 text-right font-semibold text-blue-700">{r.marginPct}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </section>
 
           <section>

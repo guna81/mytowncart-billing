@@ -18,22 +18,15 @@ function getDefaultBaseUrl(): string {
 
 const KEY_STORAGE = "mtc.lan.key";
 
-/** The LAN access key arrives as `?key=` in the URL shown by the desktop app; keep it for the tab. */
+/** Remember the shop's LAN password on this device. */
+export function rememberAccessKey(key: string): void {
+  globalThis.localStorage?.setItem(KEY_STORAGE, key);
+}
+
+/** The shop's LAN password, as remembered on this device. */
 export function resolveAccessKey(): string {
-  const g = globalThis as {
-    location?: { search?: string; pathname?: string; hash?: string };
-    sessionStorage?: Storage;
-    history?: { replaceState?: (d: unknown, t: string, u: string) => void };
-  };
   try {
-    const fromUrl = new URLSearchParams(g.location?.search ?? "").get("key");
-    if (fromUrl) {
-      g.sessionStorage?.setItem(KEY_STORAGE, fromUrl);
-      // Drop the key from the visible URL / history.
-      g.history?.replaceState?.(null, "", `${g.location?.pathname ?? "/"}${g.location?.hash ?? ""}`);
-      return fromUrl;
-    }
-    return g.sessionStorage?.getItem(KEY_STORAGE) ?? "";
+    return globalThis.localStorage?.getItem(KEY_STORAGE) ?? "";
   } catch {
     return "";
   }
@@ -52,6 +45,8 @@ export function createHttpInvoker(baseUrl?: string): InvokeFn {
       },
       body: JSON.stringify({ cmd, args: args ?? {} }),
     });
+    // The password was changed on the shop computer: reload to ask for the new one.
+    if (res.status === 401) globalThis.location?.reload?.();
     if (!res.ok) {
       const errText = await res.text();
       throw new Error(errText || `Server error (${res.status})`);

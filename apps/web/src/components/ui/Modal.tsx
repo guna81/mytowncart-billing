@@ -42,7 +42,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 transition-opacity"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 max-md:items-end max-md:p-0 transition-opacity"
       onMouseDown={(e) => {
         if (closable && e.target === e.currentTarget) onClose();
       }}
@@ -50,7 +50,7 @@ export function Modal({
       <div
         ref={modalRef}
         data-testid={dataTestId ?? testId}
-        className={`w-full ${maxWidth} rounded-xl bg-white p-5 shadow-2xl transition-all border border-gray-100 flex flex-col max-h-[90vh]`}
+        className={`w-full ${maxWidth} rounded-xl bg-white p-5 shadow-2xl transition-all border border-gray-100 flex flex-col max-h-[90vh] max-md:max-w-none max-md:max-h-[90dvh] max-md:rounded-b-none`}
       >
         {title ? (
           <div className="flex items-center justify-between pb-3 border-b border-gray-200 mb-4">
