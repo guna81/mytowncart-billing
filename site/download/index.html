@@ -334,8 +334,19 @@ footer{border-top:1px solid var(--line);padding:52px 0 28px;background:var(--car
     for (var j = 0; j < plainTags.length; j++) plainTags[j].textContent = tag.replace(/^v/, '');
     var names = rel.assets || null;
     links.forEach(function(a) {
+      var versioned = 'MyTownCart-Billing-' + tag + '-' + a.dataset.platform + a.dataset.ext;
       var base = 'MyTownCart-Billing-' + a.dataset.platform + a.dataset.ext;
-      a.hidden = !!names && names.indexOf(base) < 0;
+      if (names && names.indexOf(versioned) >= 0) {
+        a.href = '/downloads/' + versioned;
+        a.setAttribute('download', versioned);
+        a.hidden = false;
+      } else if (!names || names.indexOf(base) >= 0) {
+        a.href = '/downloads/' + base;
+        a.setAttribute('download', base);
+        a.hidden = false;
+      } else {
+        a.hidden = true;
+      }
     });
   }
 

@@ -2,3 +2,7 @@
 /release.json
   Access-Control-Allow-Origin: *
   Cache-Control: no-cache
+
+# Always revalidate downloads so unversioned fallback links and checksums never serve a stale release.
+/downloads/*
+  Cache-Control: no-cache
