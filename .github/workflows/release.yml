@@ -196,6 +196,8 @@ jobs:
           java-version: 17
 
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools # the default list includes the removed "tools" package
 
       - name: Install Android SDK platform and build-tools
         run: sdkmanager "platforms;android-36" "build-tools;35.0.0"

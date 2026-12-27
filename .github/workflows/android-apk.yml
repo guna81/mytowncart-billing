@@ -1,0 +1,57 @@
+# Builds the signed Android APK for an existing release and adds it there, then
+# redeploys the site. For when the APK job in release.yml failed.
+name: Add Android APK to a release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag, e.g. v0.1.12
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
+      - run: pnpm install --frozen-lockfile
+      - name: Build the signed APK
+        env:
+          MTC_KEYSTORE_BASE64: ${{ secrets.MTC_KEYSTORE_BASE64 }}
+          MTC_KEYSTORE_PASSWORD: ${{ secrets.MTC_KEYSTORE_PASSWORD }}
+          MTC_KEY_ALIAS: ${{ secrets.MTC_KEY_ALIAS }}
+          MTC_KEY_PASSWORD: ${{ secrets.MTC_KEY_PASSWORD }}
+        run: |
+          [ -n "$MTC_KEYSTORE_BASE64" ] || { echo "::error::No signing key; refusing to publish a debug APK."; exit 1; }
+          echo "$MTC_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          MTC_KEYSTORE_PATH="$RUNNER_TEMP/release.keystore" pnpm --filter @mytowncart-billing/android apk:release
+      - name: Upload the APK and checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOWNLOAD_PLATFORM: android
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: python tooling/release-downloads.py
+
+  site:
+    needs: build-android
+    permissions:
+      contents: read
+    uses: ./.github/workflows/pages.yml
+    secrets: inherit
