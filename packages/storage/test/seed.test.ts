@@ -19,7 +19,7 @@ describe("seedDemoData", () => {
     expect(summary.usersCount).toBeGreaterThan(0);
 
     const profile = await repo.getShopProfile();
-    expect(profile?.name).toBe("GKS Mobiles and Computer");
+    expect(profile?.name).toBe("Demo Electronics & Mobiles");
 
     const items = await repo.listItems();
     expect(items.length).toBe(summary.itemsCount);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useState } from "react";
-import { seedDemoData } from "@mytowncart-billing/storage";
+import { DEMO_OWNER_PIN, seedDemoData } from "@mytowncart-billing/storage";
 import { t } from "../i18n";
 import { getRepository } from "../lib/repository";
 import { refreshLoginState } from "../lib/roles";
@@ -27,6 +27,13 @@ export function DemoDataPanel() {
       const summary = await seedDemoData(repo);
       const updatedProfile = await repo.getShopProfile();
       setProfile(updatedProfile);
+      if (!useAppStore.getState().currentUser) {
+        const demoOwner = await repo.verifyPin(DEMO_OWNER_PIN);
+        if (demoOwner) {
+          useAppStore.getState().setCurrentUser(demoOwner);
+          useAppStore.getState().setIsLocked(false);
+        }
+      }
       await refreshLoginState();
       bumpDataVersion();
       setResultMsg(

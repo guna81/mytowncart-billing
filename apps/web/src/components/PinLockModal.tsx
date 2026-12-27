@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState, type FormEvent } from "react";
-import type { User, UserRole } from "@mytowncart-billing/storage";
+import { DEMO_CASHIER_PIN, DEMO_OWNER_PIN, type User, type UserRole } from "@mytowncart-billing/storage";
 import { Button, Modal } from "./ui";
 import { t } from "../i18n";
+import { isDemo } from "../lib/hosted/session";
 import { getRepository } from "../lib/repository";
 import { useAppStore } from "../store/appStore";
 
@@ -134,6 +135,20 @@ export function PinLockModal({
           <p className="text-center text-xs text-gray-500">
             {prompt ?? (isQuickLock ? "Enter PIN to unlock terminal" : t("users.supervisor_prompt"))}
           </p>
+
+          {isDemo() ? (
+            <p
+              className="text-center text-xs font-medium text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5"
+              data-testid="pin-demo-hint"
+            >
+              {requiredRole === "owner"
+                ? t("users.demo_pin_owner_hint", { ownerPin: DEMO_OWNER_PIN })
+                : t("users.demo_pins_hint", {
+                    ownerPin: DEMO_OWNER_PIN,
+                    cashierPin: DEMO_CASHIER_PIN,
+                  })}
+            </p>
+          ) : null}
 
           <div className="flex justify-center">
             <input

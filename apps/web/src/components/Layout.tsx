@@ -10,7 +10,8 @@ import { PinLockModal } from "./PinLockModal";
 import { MobileBack, MobileNav } from "./MobileNav";
 import { KeyboardShortcutsModal } from "./KeyboardShortcutsModal";
 import { UpdateAvailableButton } from "./UpdateAvailableButton";
-import { PwaInstallNavButton, PwaShellBanners } from "./hosted/PwaPrompts";
+import { DownloadAppButtons } from "./hosted/DownloadAppButtons";
+import { PwaShellBanners } from "./hosted/PwaPrompts";
 import { Button, Modal } from "./ui";
 import { isMarketplaceSessionExpired, isMarketplaceSignedIn, loadConnection, subscribeToMarketplaceSession } from "../lib/connection";
 import { getRepository } from "../lib/repository";
@@ -463,7 +464,7 @@ export function Layout({ children }: { children: ReactNode }) {
                   </button>
                 </div>
               </div>
-              <PwaInstallNavButton />
+              <DownloadAppButtons />
               <UpdateAvailableButton />
               <div className="flex items-center justify-between text-[10px] text-gray-500 font-mono">
                 <span>v{APP_VERSION}</span>
@@ -483,7 +484,7 @@ export function Layout({ children }: { children: ReactNode }) {
             </div>
           ) : (
             <div className="flex flex-col items-center gap-2">
-              <PwaInstallNavButton collapsed />
+              <DownloadAppButtons collapsed />
               <UpdateAvailableButton collapsed />
               <button
                 type="button"
@@ -542,7 +543,7 @@ export function Layout({ children }: { children: ReactNode }) {
                 {t("users.quick_lock")}
               </Button>
             </div>
-            <PwaInstallNavButton />
+            <DownloadAppButtons />
             <UpdateAvailableButton />
           </div>
         }

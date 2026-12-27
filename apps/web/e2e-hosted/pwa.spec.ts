@@ -63,6 +63,15 @@ test.describe("Hosted web app PWA", () => {
     // Enter no-login demo mode and unlock the demo owner PIN (1234)
     await page.getByTestId("hosted-demo").click();
     await expect(page.getByTestId("app-sidebar")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("sidebar-download-apps")).toBeVisible();
+    await expect(page.getByTestId("sidebar-download-desktop")).toHaveAttribute(
+      "href",
+      "https://billing.mytowncart.com/download/#download",
+    );
+    await expect(page.getByTestId("sidebar-download-mobile")).toHaveAttribute(
+      "href",
+      "https://billing.mytowncart.com/download/#download",
+    );
     const pinHeading = page.getByRole("heading", { name: "Terminal Locked" });
     if (await pinHeading.isVisible({ timeout: 2_000 }).catch(() => false)) {
       await page.getByPlaceholder("••••").fill("1234");
@@ -82,7 +91,6 @@ test.describe("Hosted web app PWA", () => {
     });
 
     await expect(page.getByTestId("pwa-install-banner")).toBeVisible();
-    await expect(page.getByTestId("pwa-nav-install-btn")).toBeVisible();
 
     // Dismissing the banner hides it and persists dismissal
     await page.getByTestId("pwa-install-dismiss-btn").click();

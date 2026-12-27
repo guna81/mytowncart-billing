@@ -43,8 +43,8 @@ export function hostedClientName(): string {
   return isAndroidApp() ? "MyTownCart Billing (android)" : HOSTED_CLIENT_NAME;
 }
 
-/** Marketing and product overview page on the main MyTownCart domain. */
-export const BILLING_LANDING_URL = "https://www.mytowncart.com/billing";
+/** Marketing and download page on billing.mytowncart.com. */
+export const BILLING_LANDING_URL = "https://billing.mytowncart.com/download/";
 
 /** Plan & Billing management page on MyTownCart web. */
 export const SELLER_BILLING_URL = "https://www.mytowncart.com/seller/billing";
@@ -58,7 +58,7 @@ export function canShowExternalBilling(): boolean {
   return env.VITE_PLAY_STORE !== "1";
 }
 
-/** Where the "Download desktop app" button points. */
+/** Where the "Download desktop & mobile app" buttons point. */
 export const DESKTOP_DOWNLOAD_URL = "https://billing.mytowncart.com/download/#download";
 
 /** MyTownCart's legal pages; they cover the billing app too. */
