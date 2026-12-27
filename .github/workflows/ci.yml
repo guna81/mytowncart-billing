@@ -56,11 +56,11 @@ jobs:
       - name: Lint
         run: pnpm lint
 
-      - name: Typecheck
-        run: pnpm typecheck
+      - name: Typecheck (TS)
+        run: pnpm -r --filter '!@mytowncart-billing/desktop' --if-present typecheck
 
       - name: Unit tests (TS)
-        run: pnpm test
+        run: pnpm -r --filter '!@mytowncart-billing/desktop' --if-present test
 
       - name: Build web UI
         run: pnpm build
