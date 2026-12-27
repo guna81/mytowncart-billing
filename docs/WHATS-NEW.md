@@ -4,7 +4,12 @@ Reviewed against the working source on November 6, 2026.
 
 ## Release status
 
-The latest published installer is [v0.1.12](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.12).
+The latest published installer is [v0.1.13](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.13).
+
+### New in v0.1.13
+
+- **Android edge-to-edge & status bar polish:** fixed Android 15+ system bar, display cutout, gesture bar, and keyboard insets in `MainActivity.java` and light status/navigation bar styling so the app never overlaps system chrome.
+- **Download & demo mode improvements:** made `billing.mytowncart.com/download/` canonical, added in-app download buttons, improved demo mode login and PIN hints, and added safe-area padding on the sign-in screen.
 
 ### New in v0.1.12
 
