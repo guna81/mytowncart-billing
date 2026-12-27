@@ -28,6 +28,7 @@ Release assets are published with both versioned filenames (e.g. `MyTownCart-Bil
 | --- | --- | --- | --- |
 | Windows x64 EXE | `MyTownCart-Billing-vX.Y.Z-windows-x64.exe` | `MyTownCart-Billing-windows-x64.exe` | `checksums-windows-x64.txt` |
 | Windows x64 MSI | `MyTownCart-Billing-vX.Y.Z-windows-x64.msi` | `MyTownCart-Billing-windows-x64.msi` | `checksums-windows-x64.txt` |
+| Android APK | `MyTownCart-Billing-vX.Y.Z-android.apk` | `MyTownCart-Billing-android.apk` | `checksums-android.txt` |
 | macOS Apple Silicon (M1+) | `MyTownCart-Billing-vX.Y.Z-macos-arm64.dmg` | `MyTownCart-Billing-macos-arm64.dmg` | `checksums-macos-arm64.txt` |
 | macOS Intel | `MyTownCart-Billing-vX.Y.Z-macos-x64.dmg` | `MyTownCart-Billing-macos-x64.dmg` | `checksums-macos-x64.txt` |
 | Debian / Ubuntu x64 | `MyTownCart-Billing-vX.Y.Z-linux-x64.deb` | `MyTownCart-Billing-linux-x64.deb` | `checksums-linux-x64.txt` |
@@ -79,8 +80,9 @@ Publishing is automatic once you push a tag. The download section of
 
    | Job | What it does | If it fails |
    |---|---|---|
-   | Tag matches app version | Fails fast if the tag differs from `tauri.conf.json`, `Cargo.toml` or `APP_VERSION` | Fix versions, delete the tag (nothing was published), tag again |
+   | Tag matches app version | Fails fast if the tag differs from `tauri.conf.json`, `Cargo.toml`, `apps/android/android/app/build.gradle`, or `APP_VERSION` | Fix versions, delete the tag (nothing was published), tag again |
    | Build installers | Windows x64 (required), macOS arm64, macOS x64, Linux x64 (community, may fail) | Windows failure stops everything; a community failure only means that download is missing |
+   | Build Android APK | Builds `MyTownCart-Billing-android.apk` (release-signed if `MTC_KEYSTORE_BASE64` + `MTC_KEYSTORE_PASSWORD` + `MTC_KEY_ALIAS` + `MTC_KEY_PASSWORD` secrets are set, otherwise debug-signed) | Non-blocking; if it fails, the Android button stays hidden on the download page |
    | Publish release | Needs the Windows installer and checksums, then publishes the draft as **latest** (tags with a `-suffix`, e.g. `v0.2.0-rc1`, become pre-releases and never "latest") | Release stays a draft; fix and re-run the failed job |
    | Refresh download page | Redeploys GitHub Pages; `release.json` is regenerated from the latest release | Run **Deploy site to GitHub Pages** manually |
 

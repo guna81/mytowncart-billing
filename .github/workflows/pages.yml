@@ -67,7 +67,7 @@ jobs:
         run: |
           gh release download --repo "${{ github.repository }}" --dir _site/downloads \
             -p 'MyTownCart-Billing-windows-x64.*' -p 'MyTownCart-Billing-macos-*.dmg' \
-            -p 'MyTownCart-Billing-linux-x64.deb' -p 'checksums-*.txt'
+            -p 'MyTownCart-Billing-linux-x64.deb' -p 'MyTownCart-Billing-android.apk' -p 'checksums-*.txt'
       # Needs secrets CLOUDFLARE_API_TOKEN (Pages: Edit) and CLOUDFLARE_ACCOUNT_ID.
       - name: Deploy to Cloudflare Pages
         env:

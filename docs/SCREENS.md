@@ -175,11 +175,15 @@ open. The browser build disables the button with an explanation.
 - **Demo data:** load realistic products, categories, customers, suppliers,
   purchases, held bills, and multi-day sales history into the active shop for
   testing, demonstration, or browser development.
-- **Printer:** printing uses the system dialog.
+- **Printer:** printing uses the system dialog on desktop/web. On the Android
+  APK, **Settings → Documents → Bluetooth Thermal Printer** lets you select a
+  paired 58 mm or 80 mm Bluetooth Classic thermal printer and print a test page;
+  A4 invoices still use the Android print dialog / Save as PDF.
 - **Language:** choose English, Tamil or Hindi; some text remains English.
-- **Updates (development):** a launch check reads GitHub Releases at most once
-  per 24 hours; **Check for updates** forces a fresh check. **Update available**
-  opens the release page. Download/install manually; no automatic installation.
+- **Updates:** desktop checks GitHub Releases at launch (at most once per 24
+  hours) and from Settings (**Check for updates** → manual download). The hosted
+  web PWA shows an in-app **Refresh to update** banner when a new service worker
+  is waiting and an **Install app** card in **Settings → System**.
 - **LAN server (development):** start/stop, port, autostart, URL copy and QR
   sharing. See [LAN setup and access limits](LAN.md).
 
@@ -187,7 +191,10 @@ open. The browser build disables the button with an explanation.
 
 In the system dialog choose the receipt printer, set to 80 mm roll (or 58 mm)
 for receipts and A4 for invoices. The preview itself is on screen before the
-dialog opens, so the seller can check totals first.
+dialog opens, so the seller can check totals first. On the Android APK, pair
+your Bluetooth thermal printer in Android Bluetooth settings first, then pick
+it in **Settings → Documents → Bluetooth Thermal Printer** for direct one-tap
+ESC/POS printing (see [`ANDROID.md`](ANDROID.md)).
 
 ## Print preview
 

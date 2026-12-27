@@ -36,13 +36,14 @@ orders and stock when online. Visit the [MyTownCart platform](https://mytowncart
 
 ## Download MyTownCart Billing
 
-- [Windows (64-bit EXE)](https://github.com/guna81/mytowncart-billing/releases/download/v0.1.11/MyTownCart-Billing-v0.1.11-windows-x64.exe) · [MSI](https://github.com/guna81/mytowncart-billing/releases/download/v0.1.11/MyTownCart-Billing-v0.1.11-windows-x64.msi)
-- [macOS — Apple Silicon (M1 and newer)](https://github.com/guna81/mytowncart-billing/releases/download/v0.1.11/MyTownCart-Billing-v0.1.11-macos-arm64.dmg)
-- [macOS — Intel](https://github.com/guna81/mytowncart-billing/releases/download/v0.1.11/MyTownCart-Billing-v0.1.11-macos-x64.dmg)
-- [Linux — Debian / Ubuntu (64-bit)](https://github.com/guna81/mytowncart-billing/releases/download/v0.1.11/MyTownCart-Billing-v0.1.11-linux-x64.deb)
-- [Linux — AppImage (64-bit)](https://github.com/guna81/mytowncart-billing/releases/download/v0.1.11/MyTownCart-Billing-v0.1.11-linux-x64.AppImage)
+- [Windows (64-bit EXE)](https://github.com/guna81/mytowncart-billing/releases/download/v0.1.12/MyTownCart-Billing-v0.1.12-windows-x64.exe) · [MSI](https://github.com/guna81/mytowncart-billing/releases/download/v0.1.12/MyTownCart-Billing-v0.1.12-windows-x64.msi)
+- [Android (APK — offline + Bluetooth thermal printing)](https://github.com/guna81/mytowncart-billing/releases/latest/download/MyTownCart-Billing-android.apk)
+- [macOS — Apple Silicon (M1 and newer)](https://github.com/guna81/mytowncart-billing/releases/download/v0.1.12/MyTownCart-Billing-v0.1.12-macos-arm64.dmg)
+- [macOS — Intel](https://github.com/guna81/mytowncart-billing/releases/download/v0.1.12/MyTownCart-Billing-v0.1.12-macos-x64.dmg)
+- [Linux — Debian / Ubuntu (64-bit)](https://github.com/guna81/mytowncart-billing/releases/download/v0.1.12/MyTownCart-Billing-v0.1.12-linux-x64.deb)
+- [Linux — AppImage (64-bit)](https://github.com/guna81/mytowncart-billing/releases/download/v0.1.12/MyTownCart-Billing-v0.1.12-linux-x64.AppImage)
 
-**Version 0.1.11 is available:** [v0.1.11 release notes](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.11).
+**Version 0.1.11 is available:** [v0.1.12 release notes](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.12).
 macOS and Linux are community builds; a failed platform build may have no download.
 Releases are published automatically when a version tag is pushed; the
 [website download section](https://billing.mytowncart.com/download/#download)
@@ -57,7 +58,7 @@ installers and `checksums-<platform>.txt` files. Builds are unsigned; read the
 
 The current release adds a restructured Add Item form with sticky footer, POS quick cash tender chips (Exact, ₹100, ₹200, ₹500, ₹2000), single-line collapsed held bills, always-visible Save & Print action, responsive hourly sales heatmaps, contrast improvements, sales dashboard and charts, discounts and split payments, customer balances and payment collection, returns and credit notes, suppliers and purchase receiving, stock audits, barcode labels, day-end cash reconciliation, PIN login with owner and cashier roles, loyalty balances, and English, Tamil and Hindi. Reports include profit summaries and GSTR-1 CSV datasets.
 
-The latest published installer is **v0.1.11**. See [what changed](docs/WHATS-NEW.md) and [screen workflows](docs/SCREENS.md) for instructions.
+The latest published installer is **v0.1.12**. See [what changed](docs/WHATS-NEW.md) and [screen workflows](docs/SCREENS.md) for instructions.
 
 ## Billing and inventory features
 
@@ -112,10 +113,12 @@ packages/
   connector-mytowncart/  MarketplaceConnector interface + HTTP client
   backup/                encrypted local-folder backup (.mtcb envelope + crypto)
 apps/
-  web/                   React UI (all screens, print preview, sync engine)
+  web/                   React UI (all screens, print preview, sync engine, hosted PWA)
   desktop/               Tauri 2 shell: SQLite, migrations runner, keychain,
                          photos, backup files
-docs/                    architecture, data model, sync, backup, screens, pilot
+  android/               Capacitor 6 Android APK: bundled offline assets,
+                         Bluetooth Classic ESC/POS thermal printing, native bridges
+docs/                    architecture, data model, sync, backup, screens, pilot, android
 tooling/                 CI/release helpers (e.g. the launch smoke test)
 .github/workflows/       ci.yml (OS matrix), release.yml (tag → installers)
 ```
@@ -136,6 +139,8 @@ pnpm --filter @mytowncart-billing/desktop test   # cargo test (migrations runner
 pnpm --filter @mytowncart-billing/web dev   # browser-only UI (in-memory data)
 pnpm desktop:dev   # run the full desktop app (SQLite + keychain)
 pnpm desktop:build # build installers for the current OS
+pnpm android:sync  # build Android web bundle and sync Capacitor project
+pnpm android:apk   # build debug Android APK (requires JDK 17 + Android SDK)
 ```
 
 The database lives in the OS app-data dir (e.g.
@@ -233,15 +238,21 @@ forks must use a different name.
 
 ### Can I use the billing software offline?
 
-The desktop app stores bills, products, customers, and stock locally in SQLite
-for everyday billing. Publishing to MyTownCart and synchronizing marketplace
-orders and stock require an internet connection and a linked account.
+Yes. The desktop app stores bills, products, customers, and stock locally in
+SQLite for everyday billing. The hosted web app (`billing.mytowncart.com`) is
+an installable PWA that precaches the app shell for offline billing in
+IndexedDB, and the Android APK bundles all assets for offline use from first
+launch. Publishing to MyTownCart, cloud backups, and marketplace sync resume
+when back online.
 
 ### Does it support GST billing and receipt printers?
 
 The app supports shop GST settings, item tax rates, CGST/SGST calculations,
-and A4 invoices. It prints 58 mm and 80 mm receipts through the operating
-system's print dialog. See the [printing guide](docs/SCREENS.md#printer-tips).
+and A4 invoices. On desktop and web it prints 58 mm and 80 mm receipts through
+the operating system's print dialog; on the Android APK it also supports direct
+Bluetooth Classic (SPP) ESC/POS 58 mm and 80 mm thermal printers. See the
+[printing guide](docs/SCREENS.md#printer-tips) and
+[Android guide](docs/ANDROID.md).
 
 ### Does recording a UPI or card payment process the payment?
 
@@ -259,6 +270,7 @@ For code contributions, read the [contribution guide](CONTRIBUTING.md).
 - [Recent improvements and release status](docs/WHATS-NEW.md)
 - [Supported shop types](docs/SUPPORTED-SHOPS.md)
 - [LAN browser access (development)](docs/LAN.md)
+- [Android APK & Bluetooth thermal printing](docs/ANDROID.md)
 - [Documentation overview](docs/README.md)
 - [Shop setup and pilot guide](docs/PILOT.md)
 - [POS screens, invoicing, inventory, and printing](docs/SCREENS.md)

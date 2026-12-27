@@ -254,3 +254,55 @@ an empty browser restores the newest backup automatically.
   hands it over before the next backup; billing never waits.
 - Desktop is unchanged (local-folder backups, recovery key in the OS keychain).
 
+## B7-5 — Hosted web app as an installable, offline-ready PWA
+**Date:** 2026-12-27 · **Builds on:** B7-1
+
+The hosted web build (`VITE_HOSTED=1`, `build:hosted`) is a full Progressive
+Web App with zero new runtime dependencies:
+
+- **Manifest & icons:** `apps/web/public/manifest.webmanifest` defines
+  `id: "./"`, `any` and `maskable` icons (`apps/web/public/pwa/`), `apple-touch-icon`,
+  and 4 hash-routed shortcuts (`./#/`, `./#/bills`, `./#/items`, `./#/day-end`).
+- **Build-time precache SW:** `vite.config.ts` (`hostedPwaSwPlugin`) stamps a
+  content-hashed cache version and precache URL list (shell + JS/CSS bundles +
+  manifest + icons; large `.wasm` stays on-demand) into `dist-hosted/sw.js`.
+  `cache.match` uses `{ ignoreVary: true }` so `crossorigin` module/CSS
+  requests hit precached entries offline. Navigation handling stays strictly
+  scoped to `""` and `"index.html"` so GitHub Pages `/download/` and `/app/`
+  are never intercepted.
+- **Controlled updates:** `sw.js` does not auto-`skipWaiting()` on install,
+  avoiding mid-checkout reloads. `apps/web/src/lib/hosted/pwa.ts` surfaces an
+  update banner (`PwaShellBanners`) that sends `{ type: "SKIP_WAITING" }` only
+  when the user clicks refresh, plus install prompts (Chrome/Edge + iOS Safari
+  instructions) and an offline status pill. Desktop and LAN builds never call
+  `initPwa()`.
+
+## B8-1 — Android APK via Capacitor (`apps/android`) with first-party Java plugins
+**Date:** 2026-12-27 · **Builds on:** B7-1, B7-5
+
+To deliver an installable Android APK with **offline-from-first-launch**
+bundled assets and **direct Bluetooth Classic SPP ESC/POS thermal printing**
+(58 mm / 80 mm) without blocking on Play Store publishing or refactoring the
+desktop-coupled Rust crates (`keyring`, `tauri-plugin-dialog`, `tiny_http` LAN
+server, OpenSSL `reqwest`) in `apps/desktop/src-tauri`, Android is packaged as
+a separate Capacitor 6 workspace (`apps/android`, `com.mytowncart.billing`):
+
+- **Zero Capacitor deps in `apps/web`:** All `@capacitor/*` packages live only
+  in `apps/android/package.json`. `apps/web` uses `--mode android`
+  (`build:android` → `dist-android`, setting `VITE_HOSTED=1` +
+  `VITE_ANDROID_APP=1`) and talks to `window.Capacitor.Plugins` through
+  `apps/web/src/lib/android/bridge.ts`. Desktop and hosted web builds are
+  unaffected.
+- **First-party Java plugins:** `BluetoothPrinterPlugin` (Classic SPP RFCOMM
+  with insecure fallback), `PrintBridgePlugin` (Android `PrintManager` for A4 /
+  PDF), `OAuthLoopbackPlugin` (RFC 8252 `127.0.0.1:<port>/callback` + Chrome
+  Custom Tabs returning to `com.mytowncart.billing://oauth-done`), and
+  `FileSharePlugin` (`FileProvider` + Android Share sheet for CSV exports).
+- **Zero backend changes:** Capacitor serves bundled assets from
+  `https://localhost` (already allowed by `CORS_ALLOWED_ORIGIN_REGEXES`) and
+  registers `"MyTownCart Billing (android)"` with a loopback `/callback`
+  redirect URI (already accepted by `is_first_party_billing`).
+- **Upgrade path:** Using `com.mytowncart.billing` and encrypted cloud backups
+  means a future native-SQLite or Play Store `.aab` build can upgrade existing
+  installs cleanly with automatic data restore.
+

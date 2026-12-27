@@ -6,27 +6,49 @@ import shutil
 import subprocess
 
 
+def find_installer(root: Path, platform: str, extension: str) -> Path:
+    if platform == "android":
+        # Prefer a signed release APK when present, otherwise fall back to debug APK.
+        release_apks = sorted(root.rglob("release/*-release.apk"))
+        if len(release_apks) == 1:
+            return release_apks[0]
+        debug_apks = sorted(root.rglob("debug/*-debug.apk"))
+        if len(debug_apks) == 1:
+            return debug_apks[0]
+        raise RuntimeError(
+            f"Expected one Android APK under {root}, found release={release_apks} debug={debug_apks}"
+        )
+
+    matches = sorted(p for p in root.rglob(f"*{extension}") if "bundle" in p.parts)
+    if len(matches) != 1:
+        raise RuntimeError(f"Expected one {extension} installer, found {matches}")
+    return matches[0]
+
+
 def prepare(root: Path, output: Path, platform: str) -> list[Path]:
-    extensions = {"windows-x64": [".exe", ".msi"], "macos-arm64": [".dmg"],
-                  "macos-x64": [".dmg"], "linux-x64": [".deb", ".AppImage"]}[platform]
+    extensions = {
+        "windows-x64": [".exe", ".msi"],
+        "macos-arm64": [".dmg"],
+        "macos-x64": [".dmg"],
+        "linux-x64": [".deb", ".AppImage"],
+        "android": [".apk"],
+    }[platform]
     output.mkdir(parents=True, exist_ok=True)
     assets = []
     tag = os.environ.get("RELEASE_TAG", "").strip()
     tag_prefix = f"-{tag}" if tag else ""
     for extension in extensions:
-        matches = sorted(p for p in root.rglob(f"*{extension}") if "bundle" in p.parts)
-        if len(matches) != 1:
-            raise RuntimeError(f"Expected one {extension} installer, found {matches}")
+        source = find_installer(root, platform, extension)
 
         # Versioned installer filename: MyTownCart-Billing-vX.Y.Z-platform.ext
         if tag_prefix:
             dest_versioned = output / f"MyTownCart-Billing{tag_prefix}-{platform}{extension}"
-            shutil.copy2(matches[0], dest_versioned)
+            shutil.copy2(source, dest_versioned)
             assets.append(dest_versioned)
 
         # Stable unversioned filename: MyTownCart-Billing-platform.ext
         destination = output / f"MyTownCart-Billing-{platform}{extension}"
-        shutil.copy2(matches[0], destination)
+        shutil.copy2(source, destination)
         assets.append(destination)
     checksums = output / f"checksums-{platform}.txt"
     checksums.write_text("".join(
@@ -36,7 +58,12 @@ def prepare(root: Path, output: Path, platform: str) -> list[Path]:
 
 
 if __name__ == "__main__":
-    assets = prepare(Path("apps/desktop/src-tauri/target"), Path("release-downloads"),
-                     os.environ["DOWNLOAD_PLATFORM"])
+    platform = os.environ["DOWNLOAD_PLATFORM"]
+    default_root = (
+        Path("apps/android/android/app/build/outputs/apk")
+        if platform == "android"
+        else Path("apps/desktop/src-tauri/target")
+    )
+    assets = prepare(default_root, Path("release-downloads"), platform)
     subprocess.run(["gh", "release", "upload", os.environ["RELEASE_TAG"],
                     *map(str, assets), "--clobber"], check=True)
