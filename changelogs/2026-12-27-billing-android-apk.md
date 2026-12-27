@@ -30,6 +30,12 @@ Added a Capacitor Android app (`apps/android`, package ID `com.mytowncart.billin
 - Added `apps/web/src/print/escpos.test.ts` (5 unit tests) and `apps/web/src/lib/android/bridge.test.ts` (3 unit tests).
 - Verified `pnpm --filter @mytowncart-billing/web test` (40 files, 328 tests passed), `pnpm typecheck` (0 errors), `pnpm lint` (0 errors), `build`, `build:hosted`, `build:android`, and `pnpm android:apk` → `apps/android/android/app/build/outputs/apk/debug/app-debug.apk` (4.5 MB).
 
+### Release Pipeline & Download Page
+- Updated `.github/workflows/release.yml` to verify `apps/android/android/app/build.gradle` `versionName`, run a `build-android` job on every `v*` production release (signing with `MTC_KEYSTORE_*` secrets when set, otherwise building the debug-signed sideloadable APK), and wait for both `build-installers` and `build-android` before publishing.
+- Updated `tooling/release-downloads.py` to package and checksum `MyTownCart-Billing-vX.Y.Z-android.apk`, `MyTownCart-Billing-android.apk`, and `checksums-android.txt`.
+- Updated `tooling/bump-version.py` to keep `apps/android/android/app/build.gradle` (`versionCode` and `versionName`) in sync with semver bumps.
+- Updated `site/download/index.html`, `README.md`, and `docs/RELEASING.md` with the Android APK download button, automatic Android OS detection/highlighting, Android install & Bluetooth thermal printer setup steps, and iPhone/iPad PWA notes.
+
 ## Follow-ups
 - Test `app-debug.apk` on a physical Android phone with a paired 58mm/80mm Bluetooth thermal printer, airplane-mode first boot, OAuth sign-in, camera barcode scanning, and CSV export.
 - Generate a release signing keystore (stored outside git) and set `MTC_KEYSTORE_PATH`, `MTC_KEYSTORE_PASSWORD`, `MTC_KEY_ALIAS`, `MTC_KEY_PASSWORD` when ready to build signed release APKs (`pnpm --filter @mytowncart-billing/android apk:release`) or Play Store AABs (`aab:release`).

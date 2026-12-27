@@ -7,6 +7,8 @@
 - Windows: WebView2 (present on current Windows 10/11).
 - Linux: the Tauri/WebKitGTK packages listed in `.github/workflows/ci.yml`
   (WebKitGTK 4.1, libsoup 3, appindicator, librsvg, patchelf).
+- Android APK (optional): JDK 17 and Android SDK (`ANDROID_HOME`, platform 36,
+  build-tools 35/36). See [`ANDROID.md`](ANDROID.md).
 
 ## Commands
 
@@ -19,6 +21,10 @@ All run from the repo root.
 | `pnpm typecheck` | `tsc --noEmit` in every package + `cargo check` for the shell |
 | `pnpm test` | Vitest in every package + `cargo test` (Vitest runs with `--passWithNoTests` where a package has no tests yet) |
 | `pnpm build` | typecheck the web app and build it to `apps/web/dist` |
+| `pnpm --filter @mytowncart-billing/web build:hosted` | build the hosted PWA (`VITE_HOSTED=1`) to `apps/web/dist-hosted` with stamped precache SW |
+| `pnpm --filter @mytowncart-billing/web build:android` | build the Android-bundled web assets (`VITE_ANDROID_APP=1`) to `apps/web/dist-android` |
+| `pnpm android:sync` | build Android web assets and sync into `apps/android/android/` |
+| `pnpm android:apk` | build debug Android APK (`apps/android/android/app/build/outputs/apk/debug/app-debug.apk`) |
 | `pnpm seed` | seed realistic demo/dummy data into the local SQLite database (`tooling/scripts/seed-sqlite.py`) |
 | `pnpm --filter @mytowncart-billing/web dev` | browser-only UI on <http://localhost:5173> (in-memory data) |
 | `pnpm desktop:dev` | the real desktop app (SQLite, keychain, files) |
@@ -111,6 +117,8 @@ the Rust shell and takes several minutes; later builds are incremental.
 | A screen | `apps/web/src/screens/`, route in `App.tsx`, keys in `apps/web/src/i18n/en.ts` |
 | Marketplace API shape | `packages/connector-mytowncart/src/` — and write it down in `DECISIONS.md` |
 | Sync behaviour | `apps/web/src/lib/syncEngine.ts` (+ `packages/core/src/sync.ts`), doc in `docs/SYNC.md` |
+| Hosted PWA (manifest, SW, install/update UI) | `apps/web/public/manifest.webmanifest`, `apps/web/public/sw.js`, `apps/web/vite.config.ts`, `apps/web/src/lib/hosted/pwa.ts`, `apps/web/src/components/hosted/PwaPrompts.tsx` |
+| Android APK & Bluetooth ESC/POS printing | `apps/android/`, `apps/web/src/lib/android/`, `apps/web/src/print/escpos.ts`, `apps/web/src/components/android/BluetoothPrinterCard.tsx`, doc in `docs/ANDROID.md` |
 
 ## Tests
 

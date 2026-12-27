@@ -17,14 +17,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check tag against tauri.conf.json, Cargo.toml and APP_VERSION
+      - name: Check tag against tauri.conf.json, Cargo.toml, Android build.gradle and APP_VERSION
         run: |
           tag="${GITHUB_REF_NAME#v}"
           conf=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
           cargo=$(grep -m1 '^version' apps/desktop/src-tauri/Cargo.toml | cut -d'"' -f2)
+          android=$(grep -m1 'versionName' apps/android/android/app/build.gradle | cut -d'"' -f2)
           core=$(grep -oE 'APP_VERSION = "[^"]+"' packages/core/src/index.ts | cut -d'"' -f2)
-          echo "tag=$tag tauri=$conf cargo=$cargo core=$core"
-          for v in "$conf" "$cargo" "$core"; do
+          echo "tag=$tag tauri=$conf cargo=$cargo android=$android core=$core"
+          for v in "$conf" "$cargo" "$android" "$core"; do
             [ "$v" = "$tag" ] || { echo "::error::Version mismatch: tag $tag vs $v. Bump all version files, then tag again."; exit 1; }
           done
 
@@ -95,6 +96,7 @@ jobs:
           releaseBody: |
             Unsigned builds (no code-signing certificates yet — see DECISIONS.md / roadmap D12).
             - Windows (supported): allow the SmartScreen prompt via "More info → Run anyway".
+            - Android: download the `.apk`, allow "Install unknown apps", and pair your 58mm/80mm Bluetooth thermal printer in Android Bluetooth settings.
             - macOS (community build): Gatekeeper blocks unsigned builds with "is damaged and can't be opened". Move the app to Applications and run `xattr -cr "/Applications/MyTownCart Billing.app"` in Terminal.
             - Linux (community build): `chmod +x` the AppImage or install the `.deb`.
             Verify downloads against the attached SHA-256 checksums.
@@ -173,9 +175,70 @@ jobs:
             gh release delete-asset "$RELEASE_TAG" "$name" --yes
           done
 
+  build-android:
+    needs: verify-version
+    name: android (APK)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK platform and build-tools
+        run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build Android APK
+        env:
+          MTC_KEYSTORE_BASE64: ${{ secrets.MTC_KEYSTORE_BASE64 }}
+          MTC_KEYSTORE_PASSWORD: ${{ secrets.MTC_KEYSTORE_PASSWORD }}
+          MTC_KEY_ALIAS: ${{ secrets.MTC_KEY_ALIAS }}
+          MTC_KEY_PASSWORD: ${{ secrets.MTC_KEY_PASSWORD }}
+        run: |
+          if [ -n "$MTC_KEYSTORE_BASE64" ]; then
+            echo "$MTC_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            export MTC_KEYSTORE_PATH="$RUNNER_TEMP/release.keystore"
+            pnpm --filter @mytowncart-billing/android apk:release
+          else
+            pnpm android:apk
+          fi
+
+      - name: Ensure draft release exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$RELEASE_TAG" >/dev/null 2>&1 || \
+            gh release create "$RELEASE_TAG" --draft --title "MyTownCart Billing $RELEASE_TAG" --notes "Release $RELEASE_TAG" || true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Upload Android APK and SHA-256 checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOWNLOAD_PLATFORM: android
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python tooling/release-downloads.py
+
   publish:
     name: Publish release
-    needs: build-installers
+    needs: [build-installers, build-android]
     runs-on: ubuntu-latest
     steps:
       - name: Require the Windows installer, then publish
@@ -195,7 +258,7 @@ jobs:
             gh release edit "$TAG" --repo "$REPO" --draft=false --prerelease=false --latest
           fi
           echo "Missing community builds (informational):"
-          for f in macos-arm64.dmg macos-x64.dmg linux-x64.deb linux-x64.AppImage; do
+          for f in android.apk macos-arm64.dmg macos-x64.dmg linux-x64.deb linux-x64.AppImage; do
             grep -qx "MyTownCart-Billing-$f" assets.txt || echo "  - $f"
           done
 

@@ -5,6 +5,7 @@
 | [`WHATS-NEW.md`](WHATS-NEW.md) | current improvements, development changes, and published installer status |
 | [`SUPPORTED-SHOPS.md`](SUPPORTED-SHOPS.md) | supported shop types, partial fits, and unsupported verticals |
 | [`LAN.md`](LAN.md) | optional LAN browser access, host setup, and network limits |
+| [`ANDROID.md`](ANDROID.md) | Capacitor Android APK: build, signing, offline mode, Bluetooth ESC/POS thermal printing |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | layers, package boundaries, Tauri commands, boot and print flow |
 | [`DATA-MODEL.md`](DATA-MODEL.md) | units, every SQLite table/column, settings keys, what is not stored in SQLite |
 | [`SHARED-CATALOG.md`](SHARED-CATALOG.md) | shared catalog lookup, local snapshots, deployment order and MVP limits |

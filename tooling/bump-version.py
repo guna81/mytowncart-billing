@@ -30,6 +30,12 @@ def main() -> None:
     sub_once(tauri / "Cargo.toml", r'^version\s*=\s*"[^"]+"', f'version = "{v}"', re.M)
     sub_once(tauri / "Cargo.lock", r'(name = "mytowncart-billing"\nversion = )"[^"]+"', rf'\g<1>"{v}"')
     sub_once(ROOT / "packages/core/src/index.ts", r'APP_VERSION = "[^"]+"', f'APP_VERSION = "{v}"')
+    gradle = ROOT / "apps/android/android/app/build.gradle"
+    if gradle.exists():
+        major, minor, patch = (int(x) for x in v.split("-", 1)[0].split("."))
+        version_code = major * 10000 + minor * 100 + patch
+        sub_once(gradle, r'versionCode\s+\d+', f'versionCode {version_code}')
+        sub_once(gradle, r'versionName\s+"[^"]+"', f'versionName "{v}"')
     print(f"Version set to {v}. Run the checks, commit, push main, then: git tag v{v} && git push origin v{v}")
 
 

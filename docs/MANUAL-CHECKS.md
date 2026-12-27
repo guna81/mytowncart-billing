@@ -49,3 +49,23 @@ LAN. Run these on a **copy** of real shop data (Settings → Backup first).
 11. Upgrade a copy of a real database that has older bills paid with a larger note than the bill total. Expect: the sales-by-payment-mode report shows cash kept (change removed), and a pre-migration copy exists in `backups-local/`.
 12. Log in as a cashier. Expect: no Reports or Dashboard in the sidebar, `#/reports` shows the owner-only message, and Day end still opens.
 13. Make a bill with a discount on items with different GST rates. Expect: the total is exactly the undiscounted total minus the discount.
+
+## 5. Android APK (phone)
+
+1. Install `app-debug.apk` (or signed `app-release.apk`) on an Android phone.
+2. **Offline first launch:** turn on Airplane Mode *before* opening the app, start
+   Demo Mode, create a bill, and reload. Expect: app boots cleanly with bundled
+   assets and saves locally.
+3. **OAuth sign-in & cloud restore:** turn internet on, sign in with a MyTownCart
+   seller account. Expect: Chrome Custom Tab opens, authorizes, returns
+   automatically to the app, and restores the latest cloud backup.
+4. **Bluetooth thermal printing:** pair a 58 mm or 80 mm Bluetooth printer in
+   Android Bluetooth settings → **Settings → Documents → Bluetooth Thermal
+   Printer** → select printer → **Print test page** → print a POS bill and a
+   Day-End Z-Report. Expect: clean ESC/POS output without garbled `₹` symbols.
+5. **Fallback & A4 printing:** power off the Bluetooth printer and print a
+   receipt. Expect: error bar with a working **Use Android Print / PDF instead**
+   button. Print an A4 invoice and expect the Android Print dialog.
+6. **CSV export & barcode camera:** export a CSV in **Reports** (expect Android
+   Share sheet) and tap **Scan** in POS (expect camera permission prompt and live
+   barcode scan).

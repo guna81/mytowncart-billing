@@ -4,10 +4,13 @@ Reviewed against the working source on November 6, 2026.
 
 ## Release status
 
-The latest published installer is [v0.1.11](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.11).
+The latest published installer is [v0.1.12](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.12).
 
-### Unreleased (on main)
+### New in v0.1.12
 
+- **Android app:** offline billing on phones and tablets, with Bluetooth thermal printing.
+- **Phones and browsers:** new phone layout, camera barcode scanning, and the web app can be installed.
+- **Updates from our website:** the app now checks billing.mytowncart.com for new versions, and installers download from there. Please update within 14 days of this release to keep getting update notices.
 - **Cloud backup quota & Plan bridge:** added a live cloud backup storage progress bar, snapshot count, and Free vs Plus retention callout to both hosted and desktop cloud backup panels (`CloudBackupQuotaCard`), a dedicated **Plan & Billing** card on the MyTownCart screen linking to `mytowncart.com/seller/billing`, and a clickable `Free` / `Plus` badge in the sidebar.
 
 ### New in v0.1.11
