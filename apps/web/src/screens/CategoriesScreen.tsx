@@ -10,9 +10,11 @@ import { t } from "../i18n";
 import { getRepository } from "../lib/repository";
 import { getConnector } from "../lib/marketplace";
 import { loadConnection } from "../lib/connection";
+import { useIsPhone } from "../lib/phone";
 import { useAppStore } from "../store/appStore";
 
 export function CategoriesScreen() {
+  const phone = useIsPhone();
   const dataVersion = useAppStore((s) => s.dataVersion);
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
 
@@ -151,7 +153,7 @@ export function CategoriesScreen() {
           <>
             <Link
               to="/items"
-              className="rounded-md border border-gray-300 bg-white px-3.5 py-1.5 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50"
+              className="max-md:hidden rounded-md border border-gray-300 bg-white px-3.5 py-1.5 text-sm font-semibold text-gray-700 shadow-sm hover:bg-gray-50"
             >
               ← {t("nav.items")}
             </Link>
@@ -203,6 +205,55 @@ export function CategoriesScreen() {
             </Button>
           }
         />
+      ) : phone ? (
+        <div className="space-y-2.5">
+          {filtered.map((cat) => {
+            const count = itemCounts.get(cat.id) ?? 0;
+            const mappedName = cat.marketplaceCategoryId
+              ? marketplaceMap.get(cat.marketplaceCategoryId) ?? cat.marketplaceCategoryId
+              : null;
+
+            return (
+              <div
+                key={cat.id}
+                className="rounded-xl border border-gray-200 bg-white p-3.5 shadow-2xs"
+                data-testid={`category-row-${cat.id}`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-sm text-gray-900">{cat.name}</p>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      <Badge variant={count > 0 ? "blue" : "gray"}>
+                        {t("categories.items_count_badge", { count })}
+                      </Badge>
+                      {mappedName ? (
+                        <Badge variant="green" title={mappedName}>
+                          ✓ {mappedName}
+                        </Badge>
+                      ) : (
+                        <Badge variant="gray">{t("categories.unmapped")}</Badge>
+                      )}
+                    </div>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="shrink-0"
+                    data-testid={`category-edit-${cat.id}`}
+                    onClick={() => openEditModal(cat)}
+                  >
+                    {t("common.edit")}
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+          {filtered.length === 0 && search.trim() ? (
+            <p className="rounded-xl border border-gray-200 bg-white p-6 text-center text-sm text-gray-500">
+              No categories matching &quot;{search}&quot;
+            </p>
+          ) : null}
+        </div>
       ) : (
         <div className="rounded-lg border border-gray-200 bg-white shadow-sm overflow-hidden">
           <table className="w-full text-sm">

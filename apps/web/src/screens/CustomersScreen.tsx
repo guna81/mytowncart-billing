@@ -7,6 +7,7 @@ import { t } from "../i18n";
 import { getRepository } from "../lib/repository";
 import { useAppStore } from "../store/appStore";
 import { formatDate } from "../lib/formatDate";
+import { useIsPhone } from "../lib/phone";
 import { EmptyState, PageHeader } from "../components/ui";
 import { CustomerDialog } from "../components/CustomerDialog";
 import { confirmAction } from "../lib/shell";
@@ -203,33 +204,35 @@ function CustomerLedgerDialog({
           <p className="py-6 text-center text-sm text-gray-500">{t("common.loading")}</p>
         ) : ledger ? (
           <>
-            <div className="my-4 flex items-center justify-between rounded-lg bg-gray-50 p-4">
-              <div>
-                <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
-                  {t("customers.outstanding_balance")}
-                </p>
-                <p
-                  data-testid="customer-outstanding-balance"
-                  className={`mt-1 text-2xl font-bold ${
-                    ledger.outstandingBalancePaise > 0 ? "text-red-600" : "text-green-700"
-                  }`}
-                >
-                  ₹{formatPaise(ledger.outstandingBalancePaise)}
-                </p>
-              </div>
-              <div className="text-center px-4">
-                <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
-                  Loyalty Points
-                </p>
-                <p className="mt-1 text-2xl font-bold text-purple-700 font-mono">
-                  {customer.loyaltyPoints ?? 0} pts
-                </p>
+            <div className="my-4 flex flex-col gap-3 rounded-lg bg-gray-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center justify-between gap-4 sm:contents">
+                <div>
+                  <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
+                    {t("customers.outstanding_balance")}
+                  </p>
+                  <p
+                    data-testid="customer-outstanding-balance"
+                    className={`mt-1 text-xl sm:text-2xl font-bold ${
+                      ledger.outstandingBalancePaise > 0 ? "text-red-600" : "text-green-700"
+                    }`}
+                  >
+                    ₹{formatPaise(ledger.outstandingBalancePaise)}
+                  </p>
+                </div>
+                <div className="text-right sm:text-center sm:px-4">
+                  <p className="text-xs font-medium uppercase tracking-wider text-gray-500">
+                    Loyalty Points
+                  </p>
+                  <p className="mt-1 text-xl sm:text-2xl font-bold text-purple-700 font-mono">
+                    {customer.loyaltyPoints ?? 0} pts
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 data-testid="customer-receive-payment"
                 onClick={() => setReceiveOpen(true)}
-                className="rounded bg-green-600 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-green-700"
+                className="w-full sm:w-auto rounded-lg bg-green-600 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-green-700"
               >
                 {t("customers.receive_payment")}
               </button>
@@ -313,6 +316,7 @@ function CustomerLedgerDialog({
 
 export function CustomersScreen() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const phone = useIsPhone();
   const dataVersion = useAppStore((s) => s.dataVersion);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [balances, setBalances] = useState<Record<number, number>>({});
@@ -379,11 +383,12 @@ export function CustomersScreen() {
     <div>
       <PageHeader
         title={t("customers.title")}
+        className="max-sm:!flex-row max-sm:items-center max-sm:justify-between max-sm:!mb-4"
         actions={
           <button
             type="button"
             data-testid="customers-add"
-            className="rounded-md bg-blue-600 px-3.5 py-1.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-700"
+            className="rounded-lg bg-blue-600 px-3.5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-700"
             onClick={() => setEditingCustomer("new")}
           >
             {t("customers.add")}
@@ -471,6 +476,70 @@ export function CustomersScreen() {
             }
           />
         )
+      ) : phone ? (
+        <div className="space-y-2.5">
+          {visibleCustomers.map((c) => {
+            const owed = balances[c.id] ?? 0;
+            const points = c.loyaltyPoints ?? 0;
+            return (
+              <div
+                key={c.id}
+                data-testid={`customer-row-${c.id}`}
+                className="rounded-xl border border-gray-200 bg-white p-3.5 shadow-2xs"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-base font-semibold text-gray-900">{c.name}</p>
+                    {c.phone ? <p className="mt-0.5 text-xs text-gray-600">{c.phone}</p> : null}
+                    {c.gstin ? <p className="mt-0.5 font-mono text-[11px] text-gray-500">GSTIN: {c.gstin}</p> : null}
+                  </div>
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <span
+                      className={`font-mono text-sm font-semibold ${
+                        owed > 0 ? "text-amber-700" : "text-gray-400 font-normal"
+                      }`}
+                      data-testid={`customer-balance-${c.id}`}
+                    >
+                      {owed > 0 ? `₹${formatPaise(owed)}` : "—"}
+                    </span>
+                    <span
+                      className="rounded-full bg-purple-50 px-2 py-0.5 font-mono text-xs font-medium text-purple-700"
+                      data-testid={`customer-loyalty-${c.id}`}
+                    >
+                      {points} pts
+                    </span>
+                  </div>
+                </div>
+                <div className="mt-3 flex items-center gap-2 border-t border-gray-100 pt-2.5">
+                  <button
+                    type="button"
+                    data-testid={`customer-ledger-${c.id}`}
+                    className="flex-1 rounded-lg bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 active:bg-indigo-100"
+                    onClick={() => setLedgerCustomer(c)}
+                  >
+                    {t("customers.ledger")}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`customer-edit-${c.id}`}
+                    className="rounded-lg border border-gray-300 px-3 py-2 text-xs font-medium text-gray-700 active:bg-gray-100"
+                    onClick={() => setEditingCustomer(c)}
+                  >
+                    {t("common.edit")}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`customer-delete-${c.id}`}
+                    className="rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-600 active:bg-red-50"
+                    onClick={() => void onDelete(c)}
+                  >
+                    {t("common.delete")}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       ) : (
         <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
           <table className="w-full text-sm">

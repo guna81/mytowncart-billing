@@ -1,0 +1,4 @@
+# The desktop app reads this from another origin to check for updates.
+/release.json
+  Access-Control-Allow-Origin: *
+  Cache-Control: no-cache

@@ -26,6 +26,15 @@ via `t(key)`; add a key there rather than hard-coding a string.
 
 For source/release availability, see [recent improvements](WHATS-NEW.md).
 
+## Phone layout
+
+Below 768px (`lib/phone.ts`) the sidebar becomes bottom tabs, the cart becomes
+cards with a pinned Pay bar, and browsers with a camera get scan buttons on
+billing, the item list and the item form. The desktop app (minimum width 800px)
+never shows either. Camera frames are decoded on the device.
+On plain `http://` (the LAN server) live video is blocked, so the button takes a photo instead.
+Screens other than the four tabs have a top bar with a back arrow and the title.
+
 ## Setup wizard
 
 Shown until a shop profile exists; every other route redirects to `#/setup`.

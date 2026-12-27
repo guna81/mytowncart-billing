@@ -7,6 +7,7 @@ import { PageHeader } from "../components/ui";
 import { t, type I18nKey } from "../i18n";
 import { triggerImmediateSync } from "../lib/autoSync";
 import { getRepository } from "../lib/repository";
+import { useIsPhone } from "../lib/phone";
 import { useIsOwner } from "../lib/roles";
 import { effectiveLowStockThreshold } from "../lib/stockAlerts";
 import { useAppStore } from "../store/appStore";
@@ -171,6 +172,7 @@ function MovementHistory({ item }: { item: Item }) {
 
 export function StockScreen() {
   const isOwner = useIsOwner();
+  const phone = useIsPhone();
   const profile = useAppStore((s) => s.profile);
   const dataVersion = useAppStore((s) => s.dataVersion);
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
@@ -259,6 +261,34 @@ export function StockScreen() {
             <div className="rounded-lg border border-gray-200 bg-white p-8 text-center text-gray-500 text-sm">
               {t("stock.none_expiring")}
             </div>
+          ) : phone ? (
+            <div className="space-y-2.5">
+              {expiringBatches.map((b) => {
+                const item = itemMap.get(b.itemId);
+                const expired = isBatchExpired(b.expiryDate);
+                return (
+                  <div key={b.id} className="rounded-xl border border-gray-200 bg-white p-3.5 shadow-2xs space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-sm font-semibold text-gray-900">{item?.name || `Item #${b.itemId}`}</p>
+                      {expired ? (
+                        <span className="shrink-0 rounded bg-red-100 px-2 py-0.5 text-xs font-bold text-red-700">
+                          {t("stock.expired")}
+                        </span>
+                      ) : (
+                        <span className="shrink-0 rounded bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">
+                          {t("stock.expiring_soon")}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-600 font-mono">
+                      <span>{t("stock.col_batch")}: {b.batchNo}</span>
+                      <span>{t("stock.col_expiry")}: {b.expiryDate}</span>
+                      <span className="font-semibold text-gray-900">{formatQty(b.stockMilli)}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           ) : (
             <table className="w-full rounded border border-gray-200 bg-white text-sm">
               <thead>
@@ -304,6 +334,43 @@ export function StockScreen() {
         </div>
       ) : visible.length === 0 ? (
         <p className="text-sm text-gray-500">{t("items.empty")}</p>
+      ) : phone ? (
+        <div className="space-y-2.5">
+          {visible.map((item) => (
+            <div key={item.id} className="rounded-xl border border-gray-200 bg-white p-3.5 shadow-2xs">
+              <div className="flex items-start justify-between gap-3">
+                <button
+                  type="button"
+                  className="min-w-0 flex-1 text-left"
+                  onClick={() => setExpanded(expanded === item.id ? null : item.id)}
+                >
+                  <p className="text-sm font-semibold text-gray-900 leading-snug">{item.name}</p>
+                  {item.barcode ? <p className="mt-0.5 font-mono text-xs text-gray-500">{item.barcode}</p> : null}
+                  {threshold > 0 && isLowStock(item.stockMilli, threshold) ? (
+                    <span className="mt-1 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">
+                      {t("items.low_stock")}
+                    </span>
+                  ) : null}
+                </button>
+                <div className="flex shrink-0 flex-col items-end gap-1.5">
+                  <span className="rounded-lg bg-gray-100 px-2.5 py-1 font-mono text-sm font-bold text-gray-900" data-testid={`stock-${item.id}`}>
+                    {formatQty(item.stockMilli)}
+                  </span>
+                  {isOwner ? (
+                    <button
+                      type="button"
+                      className="text-xs font-semibold text-blue-600 active:underline"
+                      onClick={() => setAdjusting(item)}
+                    >
+                      {t("stock.adjust")}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              {expanded === item.id ? <MovementHistory item={item} /> : null}
+            </div>
+          ))}
+        </div>
       ) : (
         <table className="w-full rounded border border-gray-200 bg-white text-sm">
           <thead>

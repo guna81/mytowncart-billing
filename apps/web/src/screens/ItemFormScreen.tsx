@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import {
   checkImage,
@@ -36,6 +36,7 @@ import type { SharedCatalogEntry } from "@mytowncart-billing/connector-mytowncar
 import { SharedCatalogPicker } from "./itemForm/SharedCatalogPicker";
 import { VariantEditor } from "./itemForm/VariantEditor";
 import { baseNameOf, newVariantGroup, variantItemName, type VariantRow } from "./itemForm/variants";
+import { ScanButton } from "../components/ScanButton";
 
 const inputCls = "mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-2xs";
 const labelCls = "block text-sm font-semibold text-gray-800";
@@ -50,7 +51,9 @@ export function ItemFormScreen() {
   const [catalogEntryId, setCatalogEntryId] = useState<string | null>(null);
   const [catalogNotice, setCatalogNotice] = useState("");
   const [name, setName] = useState("");
-  const [barcode, setBarcode] = useState("");
+  const [searchParams] = useSearchParams();
+  // A new item opened from an unknown camera scan arrives with its code.
+  const [barcode, setBarcode] = useState(() => (editId === null ? (searchParams.get("barcode") ?? "") : ""));
   const [brand, setBrand] = useState("");
   const [description, setDescription] = useState("");
   const originalDescription = useRef({ stored: "", text: "" });
@@ -655,12 +658,15 @@ export function ItemFormScreen() {
                 <span>{t("item_form.barcode")}</span>
                 <span className="text-xs text-gray-600 font-normal">{t("item_form.optional")}</span>
               </span>
-              <input
-                data-testid="item-barcode"
-                className={`${inputCls} font-mono`}
-                value={barcode}
-                onChange={(e) => setBarcode(e.target.value)}
-              />
+              <span className="flex items-center gap-2">
+                <input
+                  data-testid="item-barcode"
+                  className={`${inputCls} font-mono`}
+                  value={barcode}
+                  onChange={(e) => setBarcode(e.target.value)}
+                />
+                <ScanButton testId="item-barcode-camera" onCode={setBarcode} />
+              </span>
               <span className="text-xs text-gray-600 mt-1 block">{t("item_form.barcode_hint")}</span>
             </label>
             )}
@@ -1141,14 +1147,17 @@ export function ItemFormScreen() {
             </p>
 
             <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-4">
-              <input
-                type="text"
-                placeholder="Barcode"
-                className="rounded border border-gray-300 px-3 py-1.5 text-xs font-mono"
-                data-testid="secondary-barcode-input"
-                value={newSecBarcode}
-                onChange={(e) => setNewSecBarcode(e.target.value)}
-              />
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  placeholder="Barcode"
+                  className="w-full min-w-0 rounded border border-gray-300 px-3 py-1.5 text-xs font-mono"
+                  data-testid="secondary-barcode-input"
+                  value={newSecBarcode}
+                  onChange={(e) => setNewSecBarcode(e.target.value)}
+                />
+                <ScanButton testId="secondary-barcode-camera" onCode={setNewSecBarcode} />
+              </div>
               <input
                 type="number"
                 step="0.001"

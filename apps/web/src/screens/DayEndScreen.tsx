@@ -11,6 +11,7 @@ import {
 import type { DayEndClosure, DayEndExpectedCash } from "@mytowncart-billing/storage";
 import { Button, PageHeader } from "../components/ui";
 import { t } from "../i18n";
+import { useIsPhone } from "../lib/phone";
 import { getRepository } from "../lib/repository";
 import { triggerDayEndBackup } from "../lib/autoBackup";
 import { useAppStore } from "../store/appStore";
@@ -35,6 +36,7 @@ const DENOMS: DenomDef[] = [
 ];
 
 export function DayEndScreen() {
+  const phone = useIsPhone();
   const currentUser = useAppStore((s) => s.currentUser);
   const requestPrint = useAppStore((s) => s.requestPrint);
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion);
@@ -167,17 +169,18 @@ export function DayEndScreen() {
         title="Day-End Closing & Cash Drawer (Z-Report)"
         subtitle="Reconcile physical cash drawer notes, calculate variances, and close business day."
         actions={
-          <div className="flex items-center gap-3">
+          <div className="flex w-full items-center gap-2 sm:w-auto sm:gap-3">
             <input
               type="date"
               data-testid="day-end-date"
-              className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 shadow-2xs focus:border-blue-500 focus:outline-none"
+              className="min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 shadow-2xs focus:border-blue-500 focus:outline-none sm:flex-none"
               value={date}
               onChange={(e) => setDate(e.target.value)}
             />
             <Button
               type="button"
               variant="primary"
+              className="shrink-0 whitespace-nowrap"
               data-testid="day-end-print-btn"
               onClick={() => handlePrintZReport()}
             >
@@ -196,44 +199,45 @@ export function DayEndScreen() {
       {/* Main Reconciliation Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Column: Denomination Counter (7 Cols) */}
-        <div className="lg:col-span-7 rounded-xl border border-gray-200 bg-white p-5 shadow-xs">
+        <div className="lg:col-span-7 rounded-xl border border-gray-200 bg-white p-4 sm:p-5 shadow-xs">
           <div className="flex items-center justify-between mb-4 border-b border-gray-100 pb-3">
             <h2 className="font-semibold text-gray-800 text-sm">Physical Cash Drawer Counter</h2>
             <button
               type="button"
-              className="text-xs text-blue-600 hover:underline"
+              className="text-xs font-medium text-blue-600 hover:underline"
               onClick={() => setDenominations({})}
             >
               Reset Counts
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
             {DENOMS.map((d) => {
               const count = denominations[d.key] ?? 0;
               const subtotal = count * d.val * 100;
               return (
                 <div
                   key={d.key}
-                  className="flex items-center justify-between rounded-lg border border-gray-200 p-2.5 bg-gray-50/50"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-gray-200 bg-gray-50/50 px-3 py-2.5"
                 >
-                  <div className="w-16">
-                    <span className="font-bold text-sm text-gray-800">{d.label}</span>
+                  <div className="min-w-0 w-20 sm:w-16 shrink-0">
+                    <span className="block font-bold text-sm text-gray-800 whitespace-nowrap">{d.label}</span>
                     <span className="text-[10px] text-gray-500 block">{d.isCoin ? "Coins" : "Note"}</span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <span className="text-gray-500 text-xs">×</span>
                     <input
                       type="number"
+                      inputMode="numeric"
                       min="0"
-                      className="w-16 rounded border border-gray-300 bg-white px-2 py-1 text-center font-mono text-sm font-semibold"
+                      className="w-20 sm:w-16 rounded-md border border-gray-300 bg-white px-2 py-1.5 sm:py-1 text-center font-mono text-sm font-semibold focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                       data-testid={`denom-${d.val}`}
                       value={denominations[d.key] ?? ""}
                       placeholder="0"
                       onChange={(e) => handleDenominationChange(d.key, e.target.value)}
                     />
                   </div>
-                  <div className="w-20 text-right font-mono text-xs font-semibold text-gray-700">
+                  <div className="min-w-[5rem] flex-1 sm:flex-none sm:w-20 text-right font-mono text-sm sm:text-xs font-semibold text-gray-700 truncate">
                     ₹{formatPaise(subtotal)}
                   </div>
                 </div>
@@ -242,9 +246,9 @@ export function DayEndScreen() {
           </div>
 
           {/* Counted Total */}
-          <div className="mt-5 rounded-lg bg-blue-50 border border-blue-200 p-3.5 flex items-center justify-between">
+          <div className="mt-5 rounded-lg bg-blue-50 border border-blue-200 p-3.5 flex items-center justify-between gap-2">
             <span className="font-semibold text-blue-900 text-sm">Total Physical Cash Counted:</span>
-            <span className="text-xl font-bold font-mono text-blue-900" data-testid="counted-cash-total">
+            <span className="text-lg sm:text-xl font-bold font-mono text-blue-900 shrink-0" data-testid="counted-cash-total">
               ₹{formatPaise(countedCashPaise)}
             </span>
           </div>
@@ -356,13 +360,61 @@ export function DayEndScreen() {
         </div>
       </div>
 
-      {/* Past Closures Table */}
-      <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-xs">
+      {/* Past Closures */}
+      <div className="rounded-xl border border-gray-200 bg-white p-4 sm:p-5 shadow-xs">
         <h2 className="font-semibold text-gray-800 text-sm mb-3">Past Day-End Closures</h2>
         {pastClosures.length === 0 ? (
           <p className="text-xs text-gray-600 py-3">No past day-end closures recorded.</p>
+        ) : phone ? (
+          <div className="space-y-2.5">
+            {pastClosures.map((c) => (
+              <div key={c.id} className="rounded-lg border border-gray-200 bg-gray-50/60 p-3 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="font-semibold text-gray-900">{c.closureDate}</span>
+                    <span className="ml-2 text-gray-500">{c.userName || "Admin"}</span>
+                  </div>
+                  <span
+                    className={`font-mono font-bold ${
+                      (c.variancePaise ?? 0) === 0
+                        ? "text-green-700"
+                        : (c.variancePaise ?? 0) > 0
+                        ? "text-blue-700"
+                        : "text-red-700"
+                    }`}
+                  >
+                    {(c.variancePaise ?? 0) > 0 ? "+" : ""}₹{formatPaise(c.variancePaise ?? 0)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 rounded bg-white p-2 text-center border border-gray-100">
+                  <div>
+                    <span className="block text-[10px] text-gray-500">Sales ({c.totalBillsCount ?? 0})</span>
+                    <span className="font-mono font-medium text-gray-800">₹{formatPaise(c.totalSalesPaise ?? 0)}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[10px] text-gray-500">Expected</span>
+                    <span className="font-mono font-medium text-gray-800">₹{formatPaise(c.expectedCashPaise ?? 0)}</span>
+                  </div>
+                  <div>
+                    <span className="block text-[10px] text-gray-500">Counted</span>
+                    <span className="font-mono font-medium text-gray-800">₹{formatPaise(c.actualCashPaise ?? 0)}</span>
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    className="font-semibold text-blue-600 hover:underline"
+                    onClick={() => handlePrintZReport(c)}
+                  >
+                    Print Z-Report
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
         ) : (
-          <table className="w-full text-xs text-left">
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
             <thead>
               <tr className="border-b border-gray-200 text-gray-500">
                 <th className="py-2 pr-2">Date</th>
@@ -408,6 +460,7 @@ export function DayEndScreen() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </div>
     </div>

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+import { BluetoothPrinterCard } from "../components/android/BluetoothPrinterCard";
 import { HostedBackupPanel } from "../components/hosted/HostedBackupPanel";
-import { isHosted } from "../lib/hosted/mode";
+import { PwaSettingsCard } from "../components/hosted/PwaPrompts";
+import { isAndroidApp, isHosted } from "../lib/hosted/mode";
 import { useEffect, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 
@@ -141,7 +143,7 @@ export function SettingsScreen() {
       <div
         role="tablist"
         aria-label={t("settings.title")}
-        className="flex flex-wrap gap-1 border-b border-gray-200"
+        className="flex gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] border-b border-gray-200"
       >
         {SETTINGS_TABS.map((tab) => {
           const active = activeTab === tab;
@@ -153,7 +155,7 @@ export function SettingsScreen() {
               aria-selected={active}
               data-testid={`settings-tab-${tab}`}
               onClick={() => setActiveTab(tab)}
-              className={`-mb-px border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
+              className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-4 max-md:px-2.5 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
                 active
                   ? "border-blue-600 text-blue-700"
                   : "border-transparent text-gray-600 hover:border-gray-300 hover:text-gray-900"
@@ -346,10 +348,14 @@ export function SettingsScreen() {
       {activeTab === "documents" ? (
         <div className="space-y-6">
           <DocumentsPanel />
-          <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-xs text-sm text-gray-600">
-            <h2 className="font-semibold mb-2 text-gray-800">{t("settings.printer")}</h2>
-            <p>{t("settings.printer_note")}</p>
-          </section>
+          {isAndroidApp() ? (
+            <BluetoothPrinterCard />
+          ) : (
+            <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-xs text-sm text-gray-600">
+              <h2 className="font-semibold mb-2 text-gray-800">{t("settings.printer")}</h2>
+              <p>{t("settings.printer_note")}</p>
+            </section>
+          )}
         </div>
       ) : null}
 
@@ -410,48 +416,54 @@ export function SettingsScreen() {
               </button>
             </div>
 
-            <h2 className="font-semibold mt-5 mb-2 text-gray-800">{t("settings.updates")}</h2>
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="text-xs text-gray-500 font-mono">v{APP_VERSION}</span>
-                <button
-                  type="button"
-                  data-testid="check-updates-btn"
-                  disabled={updateChecking}
-                  onClick={() => void runUpdateCheck(true)}
-                  className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 shadow-xs hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
-                >
-                  {updateChecking ? t("update.checking") : t("update.check")}
-                </button>
-              </div>
+            {isHosted() ? (
+              isAndroidApp() ? null : <PwaSettingsCard />
+            ) : (
+              <>
+                <h2 className="font-semibold mt-5 mb-2 text-gray-800">{t("settings.updates")}</h2>
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-xs text-gray-500 font-mono">v{APP_VERSION}</span>
+                    <button
+                      type="button"
+                      data-testid="check-updates-btn"
+                      disabled={updateChecking}
+                      onClick={() => void runUpdateCheck(true)}
+                      className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 shadow-xs hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                    >
+                      {updateChecking ? t("update.checking") : t("update.check")}
+                    </button>
+                  </div>
 
-              {updateChecking ? (
-                <p className="text-xs text-gray-500 flex items-center gap-1.5">
-                  <span className="h-1.5 w-1.5 rounded-full bg-blue-500 animate-pulse" />
-                  {t("update.checking")}
-                </p>
-              ) : updateInfo ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-medium text-amber-700">
-                    {t("update.available", { version: updateInfo.tag })}
-                  </span>
-                  <UpdateAvailableButton variant="pill" label={t("update.download")} />
+                  {updateChecking ? (
+                    <p className="text-xs text-gray-500 flex items-center gap-1.5">
+                      <span className="h-1.5 w-1.5 rounded-full bg-blue-500 animate-pulse" />
+                      {t("update.checking")}
+                    </p>
+                  ) : updateInfo ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-medium text-amber-700">
+                        {t("update.available", { version: updateInfo.tag })}
+                      </span>
+                      <UpdateAvailableButton variant="pill" label={t("update.download")} />
+                    </div>
+                  ) : updateCheckResult?.failed ? (
+                    <p className="text-xs text-amber-700">
+                      {t("update.check_failed")}
+                    </p>
+                  ) : updateCheckResult ? (
+                    <p className="text-xs text-green-700 flex items-center gap-1.5">
+                      <span className="h-1.5 w-1.5 rounded-full bg-green-500" />
+                      {t("update.up_to_date", { version: `v${APP_VERSION}` })}
+                    </p>
+                  ) : null}
+
+                  <p className="text-xs text-gray-500">
+                    {t("update.backup_first")}
+                  </p>
                 </div>
-              ) : updateCheckResult?.failed ? (
-                <p className="text-xs text-amber-700">
-                  {t("update.check_failed")}
-                </p>
-              ) : updateCheckResult ? (
-                <p className="text-xs text-green-700 flex items-center gap-1.5">
-                  <span className="h-1.5 w-1.5 rounded-full bg-green-500" />
-                  {t("update.up_to_date", { version: `v${APP_VERSION}` })}
-                </p>
-              ) : null}
-
-              <p className="text-xs text-gray-500">
-                {t("update.backup_first")}
-              </p>
-            </div>
+              </>
+            )}
           </section>
 
           {!isHosted() ? (

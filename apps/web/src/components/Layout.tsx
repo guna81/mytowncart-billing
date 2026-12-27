@@ -7,8 +7,10 @@ import { recordEvent } from "../lib/diagnostics";
 import { APP_NAME, APP_VERSION } from "@mytowncart-billing/core";
 import { useAppStore } from "../store/appStore";
 import { PinLockModal } from "./PinLockModal";
+import { MobileBack, MobileNav } from "./MobileNav";
 import { KeyboardShortcutsModal } from "./KeyboardShortcutsModal";
 import { UpdateAvailableButton } from "./UpdateAvailableButton";
+import { PwaInstallNavButton, PwaShellBanners } from "./hosted/PwaPrompts";
 import { Button, Modal } from "./ui";
 import { isMarketplaceSessionExpired, isMarketplaceSignedIn, loadConnection, subscribeToMarketplaceSession } from "../lib/connection";
 import { getRepository } from "../lib/repository";
@@ -269,10 +271,10 @@ export function Layout({ children }: { children: ReactNode }) {
   const isPos = pathname === "/";
 
   return (
-    <div className="app-shell flex h-screen overflow-hidden bg-gray-100 text-gray-800">
+    <div className="app-shell flex h-screen max-md:fixed max-md:inset-0 max-md:h-auto flex-col md:flex-row overflow-hidden bg-gray-100 text-gray-800">
       {/* Sidebar Navigation */}
       <aside
-        className={`flex flex-col border-r border-gray-200 bg-white transition-all duration-200 select-none overflow-x-hidden ${
+        className={`hidden md:flex flex-col border-r border-gray-200 bg-white transition-all duration-200 select-none overflow-x-hidden ${
           collapsed ? "w-16" : "w-60"
         }`}
         data-testid="app-sidebar"
@@ -461,6 +463,7 @@ export function Layout({ children }: { children: ReactNode }) {
                   </button>
                 </div>
               </div>
+              <PwaInstallNavButton />
               <UpdateAvailableButton />
               <div className="flex items-center justify-between text-[10px] text-gray-500 font-mono">
                 <span>v{APP_VERSION}</span>
@@ -480,6 +483,7 @@ export function Layout({ children }: { children: ReactNode }) {
             </div>
           ) : (
             <div className="flex flex-col items-center gap-2">
+              <PwaInstallNavButton collapsed />
               <UpdateAvailableButton collapsed />
               <button
                 type="button"
@@ -513,11 +517,36 @@ export function Layout({ children }: { children: ReactNode }) {
       </aside>
 
       {/* Main Screen Content */}
-      <main className="flex-1 flex flex-col h-screen overflow-hidden bg-gray-100">
+      <main className="flex-1 min-h-0 flex flex-col overflow-hidden bg-gray-100 pt-[env(safe-area-inset-top)]">
+        <PwaShellBanners />
+        <MobileBack />
         <div className={`flex-1 overflow-y-auto ${isPos ? "p-4 lg:p-6" : "max-w-6xl w-full mx-auto p-4 lg:p-6"}`}>
           {children}
         </div>
       </main>
+
+      <MobileNav
+        items={NAV_GROUPS.flatMap((g) => g.items).filter((item) => isOwner || !isOwnerOnlyPath(item.to))}
+        footer={
+          <div className="mt-3 space-y-2 border-t border-gray-100 pt-3">
+            <p className="truncate text-xs text-gray-600">
+              {profile?.name || APP_NAME}
+              {currentUser ? ` · ${currentUser.name} (${currentUser.role})` : ""}
+            </p>
+            <div className="flex items-center justify-between gap-2 text-xs text-gray-600">
+              <span className="inline-flex items-center gap-1" role="status">
+                <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${sessionDot}`} />
+                {sessionLabel} · v{APP_VERSION}
+              </span>
+              <Button variant="secondary" onClick={() => void handleQuickLockClick()}>
+                {t("users.quick_lock")}
+              </Button>
+            </div>
+            <PwaInstallNavButton />
+            <UpdateAvailableButton />
+          </div>
+        }
+      />
 
       {/* Fullscreen Quick Lock Modal */}
       {isLocked && (

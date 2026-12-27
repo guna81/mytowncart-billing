@@ -11,6 +11,7 @@ pub(crate) mod auth;
 pub(crate) mod backup;
 pub(crate) mod db;
 pub(crate) mod keychain;
+pub(crate) mod lan_access;
 pub(crate) mod media;
 pub(crate) mod oauth_callback;
 pub(crate) mod reconcile;
@@ -1181,10 +1182,36 @@ fn lan_server_start(
 }
 
 #[tauri::command]
+fn lan_server_has_password(state: tauri::State<'_, AppState>) -> Result<bool, String> {
+    let conn = state.conn.lock().map_err(|e| e.to_string())?;
+    Ok(lan_access::stored_hash(&conn)?.is_some())
+}
+
+/// Takes effect the next time the server starts.
+#[tauri::command]
+fn lan_server_set_password(state: tauri::State<'_, AppState>, password: String) -> Result<(), String> {
+    let conn = state.conn.lock().map_err(|e| e.to_string())?;
+    lan_access::set_password(&conn, &password)
+}
+
+#[tauri::command]
 fn lan_server_stop(
     server_mgr: tauri::State<'_, server::LanServerManager>,
 ) -> Result<server::LanServerStatus, String> {
     server_mgr.stop()
+}
+
+/// Opens one of the running server's own URLs in the system browser. The webview's
+/// opener scope can't list these (the LAN address and port vary).
+#[tauri::command]
+fn lan_server_open(
+    server_mgr: tauri::State<'_, server::LanServerManager>,
+    url: String,
+) -> Result<(), String> {
+    if !server_mgr.status().urls.contains(&url) {
+        return Err("not a URL of the running web server".into());
+    }
+    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1322,6 +1349,9 @@ pub fn run(driver_script: Option<String>) {
             lan_server_status,
             lan_server_start,
             lan_server_stop,
+            lan_server_open,
+            lan_server_has_password,
+            lan_server_set_password,
             db_status,
             db_hello,
             keychain_set,

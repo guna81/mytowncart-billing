@@ -9,7 +9,7 @@ import { isHosted } from "../lib/hosted/mode";
 import { getConnector } from "../lib/marketplace";
 import { getRepository, isInTauri } from "../lib/repository";
 import { processLogoFile, SHOP_LOGO_KEY } from "../lib/shopLogo";
-import { lanServerStart } from "../lib/tauri";
+import { lanServerSetPassword, lanServerStart } from "../lib/tauri";
 import { useAppStore } from "../store/appStore";
 
 /** First-run wizard (roadmap §8.8): on desktop, choose MyTownCart SSO or local-only setup. */
@@ -32,6 +32,7 @@ export function SetupWizard() {
   const [includeTax, setIncludeTax] = useState(true);
   const [prefix, setPrefix] = useState("INV-");
   const [enableLan, setEnableLan] = useState(false);
+  const [lanPassword, setLanPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -265,7 +266,9 @@ export function SetupWizard() {
       if (enableLan) {
         await getRepository().setAppSetting("lan.autostart", "true");
         await getRepository().setAppSetting("lan.port", "8080");
-        if (isInTauri()) {
+        // Without a password the server stays off; it can be set later in Settings.
+        if (isInTauri() && lanPassword !== "") {
+          await lanServerSetPassword(lanPassword);
           try {
             await lanServerStart(8080);
           } catch (e) {
@@ -426,6 +429,20 @@ export function SetupWizard() {
                 </p>
               </div>
             </label>
+            {enableLan ? (
+              <label className="mt-2 block text-sm font-medium text-gray-800">
+                {t("settings.lan_password")}
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  data-testid="setup-lan-password"
+                  className="mt-1 w-full rounded border border-gray-300 px-2 py-1 text-sm"
+                  value={lanPassword}
+                  onChange={(e) => setLanPassword(e.target.value)}
+                />
+                <span className="mt-0.5 block text-xs font-normal text-gray-500">{t("settings.lan_password_hint")}</span>
+              </label>
+            ) : null}
           </div>
         ) : null}
 

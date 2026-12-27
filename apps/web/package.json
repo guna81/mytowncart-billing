@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "build:hosted": "tsc --noEmit && vite build --mode hosted --outDir dist-hosted",
+    "build:android": "tsc --noEmit && vite build --mode android --outDir dist-android",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
     "test:e2e": "playwright test",
@@ -20,11 +21,13 @@
     "@tauri-apps/api": "^2.2.0",
     "@tauri-apps/plugin-dialog": "^2.8.4",
     "@tauri-apps/plugin-opener": "^2.7.2",
+    "barcode-detector": "3.2.6",
     "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.18.5",
-    "zustand": "^5.0.16"
+    "zustand": "^5.0.16",
+    "zxing-wasm": "3.1.9"
   },
   "devDependencies": {
     "@playwright/test": "^1.64.1",

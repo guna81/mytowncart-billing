@@ -32,6 +32,23 @@ select:disabled {
   opacity: 0.7;
 }
 
+/* Prevent accidental pull-to-refresh wiping an in-progress cart in installed PWA mode. */
+@media (display-mode: standalone) {
+  html,
+  body {
+    overscroll-behavior-y: none;
+  }
+}
+
+/* Phones: iOS zooms into any field under 16px on focus. */
+@media screen and (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
 /* Receipt/invoice printing: the app renders the printable document into
    .print-area (see src/print/PrintView.tsx); when a print job is active the
    body gets .printing, the app shell hides and only the document shows —

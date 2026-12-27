@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { t } from "../i18n";
 import { getRepository, isInTauri } from "../lib/repository";
-import { lanServerStart, lanServerStatus, lanServerStop, type LanServerStatus } from "../lib/tauri";
+import { lanServerHasPassword, lanServerOpen, lanServerSetPassword, lanServerStart, lanServerStatus, lanServerStop, type LanServerStatus } from "../lib/tauri";
 
 export function LanServerPanel() {
   const isDesktop = isInTauri();
@@ -19,6 +19,26 @@ export function LanServerPanel() {
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [qrCodeUrl, setQrCodeUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [password, setPassword] = useState("");
+  // null until the host answers, so the warning does not flash for a shop that has one.
+  const [hasPassword, setHasPassword] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (isDesktop) void lanServerHasPassword().then(setHasPassword).catch(() => {});
+  }, [isDesktop]);
+
+  const savePassword = async () => {
+    setError(null);
+    try {
+      await lanServerSetPassword(password);
+      setHasPassword(true);
+      setPassword("");
+      // Restart so the new password applies now and signs out the old one.
+      if (status.running) setStatus(await lanServerStart(status.port));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   // Load initial settings and server status
   useEffect(() => {
@@ -122,6 +142,15 @@ export function LanServerPanel() {
     }
   };
 
+  const handleOpenUrl = async (url: string) => {
+    setError(null);
+    try {
+      await lanServerOpen(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   // If viewed from a web browser client on the LAN
   if (!isDesktop) {
     const currentUrl = typeof window !== "undefined" ? window.location.origin : "";
@@ -167,6 +196,12 @@ export function LanServerPanel() {
         </div>
       ) : null}
 
+      {hasPassword === false && !status.running ? (
+        <p className="mb-3 rounded border border-amber-300 bg-amber-50 p-2 text-sm font-medium text-amber-900" role="status">
+          {t("settings.lan_password_first")}
+        </p>
+      ) : null}
+
       <div className="flex flex-wrap items-center gap-4 mb-4">
         <label className="flex items-center gap-2 text-sm text-gray-700">
           <span>{t("settings.lan_port")}:</span>
@@ -183,7 +218,7 @@ export function LanServerPanel() {
 
         <button
           type="button"
-          disabled={loading}
+          disabled={loading || (!status.running && !hasPassword)}
           onClick={() => void handleToggleServer()}
           className={`rounded px-4 py-1.5 text-sm font-semibold transition-colors ${
             status.running
@@ -207,6 +242,33 @@ export function LanServerPanel() {
           />
           {t("settings.lan_autostart")}
         </label>
+      </div>
+
+      <div className="mb-2 rounded border border-gray-200 p-3">
+        <label className="block text-sm font-medium text-gray-800" htmlFor="lan-password">
+          {t("settings.lan_password")}
+        </label>
+        <p className="mb-2 text-xs text-gray-600">
+          {t(hasPassword ? "settings.lan_password_set" : "settings.lan_password_hint")}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <input
+            id="lan-password"
+            type="password"
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className="w-56 rounded border border-gray-300 px-2 py-1 text-sm disabled:bg-gray-100"
+          />
+          <button
+            type="button"
+            disabled={password === ""}
+            onClick={() => void savePassword()}
+            className="rounded bg-blue-600 px-3 py-1 text-sm font-semibold text-white disabled:opacity-50"
+          >
+            {t("common.save")}
+          </button>
+        </div>
       </div>
 
       {status.running && status.urls.length > 0 ? (
@@ -241,14 +303,13 @@ export function LanServerPanel() {
                       >
                         {copiedUrl === url ? t("settings.lan_copied") : t("settings.lan_copy_url")}
                       </button>
-                      <a
-                        href={url}
-                        target="_blank"
-                        rel="noreferrer"
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenUrl(url)}
                         className="rounded bg-blue-50 border border-blue-200 px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"
                       >
                         {t("settings.lan_open_browser")}
-                      </a>
+                      </button>
                     </div>
                   </div>
                 ))}

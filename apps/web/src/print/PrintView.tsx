@@ -10,10 +10,18 @@ import { useCallback, useEffect, useState } from "react";
 import { effectiveToggles, formatPaise, type DocType } from "@mytowncart-billing/core";
 import type { BillDetail, CreditNote, Customer, DayEndClosure, ShopProfile } from "@mytowncart-billing/storage";
 import { t } from "../i18n";
+import { printBluetoothEscPos, printNativeWebView } from "../lib/android/bridge";
+import { loadBluetoothPrinterPrefs } from "../lib/android/printerPrefs";
 import { formatTime } from "../lib/formatDate";
+import { isAndroidApp } from "../lib/hosted/mode";
 import { getRepository } from "../lib/repository";
 import { useAppStore } from "../store/appStore";
 import { buildBillView } from "./billView";
+import {
+  formatPaymentReceiptEscPos,
+  formatReceiptEscPos,
+  formatZReportEscPos,
+} from "./escpos";
 import { InvoiceDoc } from "./InvoiceTemplates";
 import { ChallanDoc, CreditNoteDoc, PaymentReceiptDoc } from "./OtherDocs";
 import type { Shop } from "./parts";
@@ -124,6 +132,7 @@ export function PrintView() {
   const [zReportData, setZReportData] = useState<DayEndClosure | null>(null);
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [showing, setShowing] = useState(false);
+  const [btError, setBtError] = useState<string | null>(null);
 
   // Load the bill or credit note or z-report and mark the body as printing.
   useEffect(() => {
@@ -187,6 +196,7 @@ export function PrintView() {
    */
   const close = useCallback(() => {
     setShowing(false);
+    setBtError(null);
     document.body.classList.remove("printing");
     setTimeout(() => clearPrintJob(), 0);
   }, [clearPrintJob]);
@@ -204,6 +214,64 @@ export function PrintView() {
     const restoreTitle = () => {
       if (document.title === jobTitle) document.title = prevTitle;
     };
+
+    if (isAndroidApp()) {
+      let cancelled = false;
+      const timer = setTimeout(() => {
+        void (async () => {
+          const shop: Shop = { profile, settings, logo: shopLogo, signature: shopSignature, seal: shopSeal };
+          const view = bill ? buildBillView(bill, profile, customer) : null;
+          const gstInvoice = view?.gst ?? Boolean(profile?.gstEnabled);
+          const type: DocType = printJob.payment
+            ? "paymentReceipt"
+            : creditNote
+              ? "creditNote"
+              : printJob.variant === "invoice-a4"
+                ? "invoice"
+                : printJob.variant === "proforma"
+                  ? "proforma"
+                  : printJob.variant === "challan"
+                    ? "challan"
+                    : "receipt";
+          const on = effectiveToggles(settings, type, gstInvoice);
+          const bt = loadBluetoothPrinterPrefs();
+          const isThermalEligible =
+            Boolean(zReportData) || Boolean(printJob.payment) || (type === "receipt" && Boolean(bill && view));
+
+          if (bt && isThermalEligible) {
+            try {
+              const bytes = zReportData
+                ? formatZReportEscPos(zReportData, profile, bt.paperWidthMm)
+                : printJob.payment
+                  ? formatPaymentReceiptEscPos(printJob.payment, shop, bt.paperWidthMm)
+                  : formatReceiptEscPos(bill!, view!, shop, on, bt.paperWidthMm);
+              await printBluetoothEscPos(bt.address, bytes);
+              if (!cancelled) close();
+              return;
+            } catch (err) {
+              if (!cancelled) {
+                setBtError(err instanceof Error ? err.message : String(err));
+              }
+              return;
+            }
+          }
+
+          document.title = jobTitle;
+          try {
+            await printNativeWebView(jobTitle);
+          } finally {
+            restoreTitle();
+            if (!cancelled) close();
+          }
+        })();
+      }, 120);
+      return () => {
+        cancelled = true;
+        clearTimeout(timer);
+        restoreTitle();
+      };
+    }
+
     const onAfterPrint = () => {
       restoreTitle();
       close();
@@ -219,7 +287,7 @@ export function PrintView() {
       window.removeEventListener("afterprint", onAfterPrint);
       restoreTitle();
     };
-  }, [showing, printJob, bill, creditNote, zReportData, customer, close]);
+  }, [showing, printJob, bill, creditNote, zReportData, customer, profile, settings, shopLogo, shopSignature, shopSeal, close]);
 
   if (!showing || !printJob) return null;
   if (!bill && !creditNote && !zReportData && !printJob.payment) return null;
@@ -249,14 +317,38 @@ export function PrintView() {
 
   return (
     <div className={`print-area ${paper} mx-auto bg-white p-4`} data-testid="print-view">
-      <button
-        type="button"
-        data-testid="print-close"
-        className="print:hidden mb-3 rounded border px-3 py-1 text-sm"
-        onClick={close}
-      >
-        {t("print.close")}
-      </button>
+      <div className="print:hidden mb-3 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          data-testid="print-close"
+          className="rounded border px-3 py-1 text-sm"
+          onClick={close}
+        >
+          {t("print.close")}
+        </button>
+        {btError ? (
+          <div className="w-full rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800 space-y-2">
+            <p>{t("android.printer.print_error", { message: btError })}</p>
+            <button
+              type="button"
+              className="rounded bg-white border border-red-300 px-2.5 py-1 font-semibold text-red-800"
+              onClick={() => {
+                setBtError(null);
+                const jobTitle = printJobTitle({
+                  printJob,
+                  bill,
+                  creditNote,
+                  zReportData,
+                  customerName: customer?.name,
+                });
+                void printNativeWebView(jobTitle).finally(() => close());
+              }}
+            >
+              {t("android.printer.fallback_system")}
+            </button>
+          </div>
+        ) : null}
+      </div>
       {zReportData ? (
         <ZReportDoc data={zReportData} profile={profile} />
       ) : printJob.payment ? (

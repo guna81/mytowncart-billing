@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-export const REPO_SLUG = "guna81/mytowncart-billing";
-export const LATEST_RELEASE_API = `https://api.github.com/repos/${REPO_SLUG}/releases/latest`;
-export const RELEASES_URL_PREFIX = `https://github.com/${REPO_SLUG}/releases/`;
+export const LATEST_RELEASE_URL = "https://billing.mytowncart.com/release.json";
 export const DOWNLOAD_PAGE_URL = "https://billing.mytowncart.com/download/#download";
 
 export const STORAGE_KEY_LAST_AT = "mtc.updateCheck.lastAt";
@@ -72,8 +70,8 @@ export interface LatestRelease {
 }
 
 /**
- * Fetches the latest published release from GitHub API with an 8s timeout.
- * Validates the response and html_url prefix.
+ * Fetches the latest published release from the website with an 8s timeout.
+ * The download link is always our own page, never one from the response.
  * Never throws; returns null on any error.
  */
 export async function fetchLatestRelease(
@@ -83,10 +81,8 @@ export async function fetchLatestRelease(
   const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
-    const res = await fetchImpl(LATEST_RELEASE_API, {
-      headers: {
-        Accept: "application/vnd.github+json",
-      },
+    const res = await fetchImpl(LATEST_RELEASE_URL, {
+      cache: "no-cache",
       signal: controller.signal,
     });
 
@@ -99,18 +95,8 @@ export async function fetchLatestRelease(
       return null;
     }
 
-    const tag = typeof data.tag_name === "string" ? data.tag_name.trim() : "";
-    const url = typeof data.html_url === "string" ? data.html_url.trim() : "";
-
-    if (!tag || !url) {
-      return null;
-    }
-
-    if (!url.startsWith(RELEASES_URL_PREFIX)) {
-      return null;
-    }
-
-    return { tag, url };
+    const tag = typeof data.tag === "string" ? data.tag.trim() : "";
+    return tag ? { tag, url: DOWNLOAD_PAGE_URL } : null;
   } catch {
     return null;
   } finally {
@@ -158,7 +144,7 @@ function safeSetItem(
 }
 
 /**
- * Checks for app updates against GitHub releases.
+ * Checks for app updates against the website.
  * Throttles network calls to once per 24h unless force is true.
  * Shows cached release info while throttled.
  * Never throws.
@@ -190,7 +176,7 @@ export async function checkForUpdate(
           return {
             available,
             tag: cached.tag,
-            url: cached.url,
+            url: DOWNLOAD_PAGE_URL,
             checkedAt: lastAt,
             failed: false,
           };

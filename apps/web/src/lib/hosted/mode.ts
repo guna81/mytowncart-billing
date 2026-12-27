@@ -17,8 +17,31 @@ export function isHosted(): boolean {
     (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ === undefined;
 }
 
+interface CapacitorWindow {
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+    getPlatform?: () => string;
+  };
+}
+
+/** True when running inside the Capacitor Android APK (bundled `dist-android`). */
+export function isAndroidApp(): boolean {
+  if (typeof window !== "undefined") {
+    const cap = (window as unknown as CapacitorWindow).Capacitor;
+    if (cap?.isNativePlatform?.() && (cap.getPlatform?.() ?? "android") === "android") {
+      return true;
+    }
+  }
+  return env.VITE_ANDROID_APP === "1";
+}
+
 /** Client name the seller sees in MyTownCart's connected-apps list. */
 export const HOSTED_CLIENT_NAME = "MyTownCart Billing (web)";
+
+/** Dynamic client name matching backend `is_first_party_billing` prefix rules. */
+export function hostedClientName(): string {
+  return isAndroidApp() ? "MyTownCart Billing (android)" : HOSTED_CLIENT_NAME;
+}
 
 /** Marketing and product overview page on the main MyTownCart domain. */
 export const BILLING_LANDING_URL = "https://www.mytowncart.com/billing";

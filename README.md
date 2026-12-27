@@ -148,7 +148,7 @@ store via Tauri commands — never into SQLite.
 
 Optional LAN access in the development source shares shop data with browsers on
 the local network; see [LAN access and its limits](docs/LAN.md). Release checks
-contact the GitHub Releases API to look for a newer version.
+contact billing.mytowncart.com to look for a newer version.
 
 Marketplace traffic includes only what Publish and sync need: catalog fields (name, price, MRP, stock,
 barcode, category, photo), stock deltas and order pulls, and only when the

@@ -1,0 +1,22 @@
+{
+  "name": "@mytowncart-billing/android",
+  "version": "0.1.11",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "web:build": "pnpm --filter @mytowncart-billing/web build:android",
+    "sync": "pnpm web:build && cap sync android",
+    "apk:debug": "pnpm sync && cd android && ./gradlew assembleDebug",
+    "apk:release": "pnpm sync && cd android && ./gradlew assembleRelease",
+    "aab:release": "pnpm sync && cd android && ./gradlew bundleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/app": "^6.0.2",
+    "@capacitor/browser": "^6.0.3",
+    "@capacitor/core": "^6.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.0"
+  }
+}
