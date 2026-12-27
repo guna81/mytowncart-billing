@@ -103,7 +103,7 @@ function AlertIcon() {
 
 function Screen({ children }: { children: ReactNode }) {
   return (
-    <main className="min-h-screen bg-slate-50 bg-[radial-gradient(65%_45%_at_50%_0%,rgba(29,78,216,0.08),transparent)] flex flex-col items-center justify-center py-12 px-4 gap-7">
+    <main className="min-h-screen bg-slate-50 bg-[radial-gradient(65%_45%_at_50%_0%,rgba(29,78,216,0.08),transparent)] flex flex-col items-center justify-center pt-[calc(3rem+env(safe-area-inset-top))] pb-[calc(3rem+env(safe-area-inset-bottom))] px-4 gap-7">
       <img
         src={`${import.meta.env.BASE_URL}brand/logo-full.svg`}
         alt="MyTownCart Billing"
@@ -598,7 +598,7 @@ function SignIn(props: {
       </aside>
 
       {/* Sign-in column */}
-      <section className="col-span-12 lg:col-span-6 xl:col-span-5 flex flex-col items-center justify-center px-5 py-10 sm:px-8 bg-[radial-gradient(65%_40%_at_50%_0%,rgba(29,78,216,0.07),transparent)] lg:bg-none">
+      <section className="col-span-12 lg:col-span-6 xl:col-span-5 flex flex-col items-center justify-center px-5 pt-[calc(2.5rem+env(safe-area-inset-top))] pb-[calc(2.5rem+env(safe-area-inset-bottom))] sm:px-8 bg-[radial-gradient(65%_40%_at_50%_0%,rgba(29,78,216,0.07),transparent)] lg:bg-none">
         <div className="w-full max-w-[440px] space-y-6">
           <div className="bg-white rounded-2xl shadow-xl shadow-slate-900/[0.06] ring-1 ring-slate-200/80 p-7 sm:p-9">
             <div className="mb-7">
@@ -612,7 +612,9 @@ function SignIn(props: {
 
             <div className="space-y-2">
               <h1 className="text-2xl font-bold tracking-tight text-slate-900">{t("hosted.signin_title")}</h1>
-              <p className="text-sm leading-relaxed text-slate-600">{t("hosted.signin_intro")}</p>
+              <p className="text-sm leading-relaxed text-slate-600">
+                {t(androidApp ? "hosted.signin_intro_android" : "hosted.signin_intro")}
+              </p>
             </div>
 
             {error ? (

@@ -4,41 +4,45 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'changelogs/**'
+      - '**/*.md'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - 'changelogs/**'
+      - '**/*.md'
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: ${{ matrix.os }}${{ matrix.required == true && ' (supported)' || ' (informational)' }}
-    runs-on: ${{ matrix.os }}
-    # Only Windows is a supported platform in v1 (D11). macOS and Linux run
-    # the full pipeline so breakage is caught early, but a failure there does
-    # not block a release until the owner marks that OS supported (O6).
-    continue-on-error: ${{ !matrix.required }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            required: true
-          - os: macos-latest
-            required: false
-          - os: ubuntu-latest
-            required: false
-
+  # Run all TS/web checks once on Linux (1x runner multiplier) instead of
+  # repeating them across every desktop OS. Also detects whether desktop/app
+  # files changed so Windows Tauri builds only run when needed.
+  checks:
+    name: Web & TS checks (ubuntu-latest)
+    runs-on: ubuntu-latest
+    outputs:
+      desktop: ${{ steps.filter.outputs.desktop }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Linux system dependencies (Tauri + WebKitGTK)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev \
-            libappindicator3-dev librsvg2-dev patchelf xvfb
+      - name: Detect desktop-affecting changes
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            desktop:
+              - 'apps/desktop/**'
+              - 'apps/web/**'
+              - 'packages/**'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - '.github/workflows/ci.yml'
 
       - uses: pnpm/action-setup@v4
 
@@ -46,12 +50,6 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: apps/desktop/src-tauri
 
       - run: pnpm install --frozen-lockfile
 
@@ -70,17 +68,35 @@ jobs:
       - name: Build hosted web app (VITE_HOSTED=1)
         run: pnpm --filter @mytowncart-billing/web build:hosted
 
+  # Only Windows is a supported desktop platform in v1 (D11). macOS (10x
+  # private-repo multiplier) and Linux desktop builds are built at release time
+  # rather than on every push/PR.
+  desktop-windows:
+    name: windows-latest (supported)
+    needs: checks
+    if: ${{ needs.checks.outputs.desktop == 'true' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      - run: pnpm install --frozen-lockfile
+
       - name: Rust tests (migrations runner, keychain validation)
         working-directory: apps/desktop/src-tauri
         run: cargo test --locked
 
       - name: Build desktop app
         run: pnpm desktop:build
-
-      - name: Smoke test — app launches and stays up (Linux)
-        if: runner.os == 'Linux'
-        run: xvfb-run -a tooling/scripts/smoke-app.sh apps/desktop/src-tauri/target/release/mytowncart-billing
-
-      - name: Smoke test — app launches and stays up (macOS)
-        if: runner.os == 'macOS'
-        run: tooling/scripts/smoke-app.sh apps/desktop/src-tauri/target/release/mytowncart-billing

@@ -906,6 +906,7 @@ export const en = {
 
   "hosted.signin_title": "Sign in to MyTownCart Billing",
   "hosted.signin_intro": "Your bills are saved in this browser and backed up, encrypted, to your MyTownCart seller account. Sign in with your seller account to continue.",
+  "hosted.signin_intro_android": "Your bills are saved on this device and backed up, encrypted, to your MyTownCart seller account. Sign in with your seller account to continue.",
   "hosted.signin_button": "Sign in with MyTownCart",
   "hosted.signin_failed": "Sign-in failed: {message}",
   "hosted.signin_missing_scope": "This sign-in did not allow backups. Sign in again and approve all permissions.",

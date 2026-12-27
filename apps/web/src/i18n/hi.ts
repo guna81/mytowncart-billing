@@ -880,6 +880,7 @@ export const hi: Record<I18nKey, string> = {
 
   "hosted.signin_title": "MyTownCart Billing में साइन इन करें",
   "hosted.signin_intro": "आपके बिल इस ब्राउज़र में सेव होते हैं और एन्क्रिप्ट होकर आपके MyTownCart विक्रेता खाते में बैकअप होते हैं। आगे बढ़ने के लिए अपने विक्रेता खाते से साइन इन करें।",
+  "hosted.signin_intro_android": "आपके बिल इस डिवाइस पर सेव होते हैं और एन्क्रिप्ट होकर आपके MyTownCart विक्रेता खाते में बैकअप होते हैं। आगे बढ़ने के लिए अपने विक्रेता खाते से साइन इन करें।",
   "hosted.signin_button": "MyTownCart से साइन इन करें",
   "hosted.signin_failed": "साइन इन नहीं हो सका: {message}",
   "hosted.signin_missing_scope": "इस साइन इन में बैकअप की अनुमति नहीं मिली। फिर से साइन इन करें और सभी अनुमतियाँ दें।",

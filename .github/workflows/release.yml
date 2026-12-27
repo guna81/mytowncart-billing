@@ -42,14 +42,6 @@ jobs:
             required: true
             platform: windows-x64
             target: x86_64-pc-windows-msvc
-          - os: macos-latest
-            required: false
-            platform: macos-arm64
-            target: aarch64-apple-darwin
-          - os: macos-latest
-            required: false
-            platform: macos-x64
-            target: x86_64-apple-darwin
           - os: ubuntu-latest
             required: false
             platform: linux-x64
@@ -175,6 +167,88 @@ jobs:
             gh release delete-asset "$RELEASE_TAG" "$name" --yes
           done
 
+  # Combined arm64 + x64 macOS build on a single macos-latest runner to avoid
+  # paying 2x setup/checkout/pnpm/web-build overhead (10x private-repo multiplier).
+  # Set repo variable SKIP_MACOS_RELEASE=true to skip macOS builds on GitHub
+  # Actions (e.g. when building/uploading macOS installers locally after the
+  # repo goes private).
+  build-macos:
+    needs: verify-version
+    if: ${{ vars.SKIP_MACOS_RELEASE != 'true' }}
+    name: macos-arm64 + macos-x64 (community build)
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build and attach macos-arm64 installer
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/desktop
+          tauriScript: pnpm exec tauri
+          args: --target aarch64-apple-darwin
+          tagName: ${{ github.ref_name }}
+          releaseName: "MyTownCart Billing ${{ github.ref_name }}"
+          releaseBody: |
+            Unsigned builds (no code-signing certificates yet — see DECISIONS.md / roadmap D12).
+            - Windows (supported): allow the SmartScreen prompt via "More info → Run anyway".
+            - Android: download the `.apk`, allow "Install unknown apps", and pair your 58mm/80mm Bluetooth thermal printer in Android Bluetooth settings.
+            - macOS (community build): Gatekeeper blocks unsigned builds with "is damaged and can't be opened". Move the app to Applications and run `xattr -cr "/Applications/MyTownCart Billing.app"` in Terminal.
+            - Linux (community build): `chmod +x` the AppImage or install the `.deb`.
+            Verify downloads against the attached SHA-256 checksums.
+          releaseDraft: true
+          prerelease: false
+
+      - name: Build and attach macos-x64 installer
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/desktop
+          tauriScript: pnpm exec tauri
+          args: --target x86_64-apple-darwin
+          tagName: ${{ github.ref_name }}
+          releaseName: "MyTownCart Billing ${{ github.ref_name }}"
+          releaseDraft: true
+          prerelease: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Upload stable download filenames and SHA-256 checksums (macos-arm64)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOWNLOAD_PLATFORM: macos-arm64
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python tooling/release-downloads.py
+
+      - name: Upload stable download filenames and SHA-256 checksums (macos-x64)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOWNLOAD_PLATFORM: macos-x64
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python tooling/release-downloads.py
+
   build-android:
     needs: verify-version
     name: android (APK)
@@ -240,7 +314,8 @@ jobs:
 
   publish:
     name: Publish release
-    needs: [build-installers, build-android]
+    needs: [build-installers, build-macos, build-android]
+    if: ${{ !cancelled() && needs.build-installers.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Require the Windows installer, then publish

@@ -177,6 +177,12 @@ Both the hosted web app (`HostedBackupPanel`) and desktop app
 (`DesktopCloudBackupSection`, opt-in) can upload client-side encrypted
 backups to the seller's connected MyTownCart account (`POST /api/v1/integrations/backups/`).
 
+- **Server-side storage:** Ciphertext `.mtcb` blobs are written to a private
+  non-web-served volume on the backend VM (`/data/billing-backups`,
+  `<seller_id>/<snapshot_id>.mtcb`) and archived nightly to
+  `gs://mytowncart-db-backups/billing-blobs/` (14-day retention + 7-day soft
+  delete). Snapshot metadata and sealed `managed` recovery keys live in
+  Postgres.
 - **Quota & retention display (`CloudBackupQuotaCard`):** Reads
   `backup_used_bytes`, `backup_snapshot_count`, `backup_daily_days`,
   `backup_max_total_bytes`, and Plus comparison limits from
