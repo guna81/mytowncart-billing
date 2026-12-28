@@ -71,29 +71,56 @@ export function BarcodeScanner({
         const track = stream.getVideoTracks()[0] ?? null;
         trackRef.current = track;
         setTorchOn(false);
-        setHasTorch(Boolean((track?.getCapabilities?.() as { torch?: boolean } | undefined)?.torch));
+        const caps = track?.getCapabilities?.() as
+          | { torch?: boolean; focusMode?: string[] }
+          | undefined;
+        setHasTorch(Boolean(caps?.torch));
+        if (caps?.focusMode?.includes("continuous")) {
+          try {
+            await track?.applyConstraints({
+              advanced: [{ focusMode: "continuous" } as MediaTrackConstraintSet],
+            });
+          } catch {
+            /* device rejected continuous focus constraint */
+          }
+        }
         video.srcObject = stream;
         await video.play();
-        const detector = (await import("../lib/scanner")).createDetector();
+        const detector = await (await import("../lib/scanner")).createDetector();
+        // Reusable 2D canvas for the WASM fallback: avoids barcode-detector/ponyfill's
+        // per-tick OffscreenCanvas allocation, which yields blank frames in Android WebView.
+        const canvas = detector.native ? null : document.createElement("canvas");
+        const ctx = canvas?.getContext("2d", { willReadFrequently: true }) ?? null;
 
         const tick = async () => {
           if (stopped) return;
           try {
-            if (video.readyState >= video.HAVE_CURRENT_DATA) {
-              const found = await detector.detect(video);
+            if (video.readyState >= video.HAVE_CURRENT_DATA && video.videoWidth > 0 && video.videoHeight > 0) {
+              let source: ImageBitmapSource = video;
+              if (canvas && ctx) {
+                if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+                  canvas.width = video.videoWidth;
+                  canvas.height = video.videoHeight;
+                }
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                source = ctx.getImageData(0, 0, canvas.width, canvas.height);
+              }
+              const found = await detector.detect(source);
               for (const { rawValue } of found) {
                 if (stopped || !rawValue || !gate(rawValue, Date.now())) continue;
                 beep();
                 await onCodeRef.current(rawValue);
               }
             }
-          } catch {
+          } catch (err: unknown) {
+            console.error("[BarcodeScanner] detect failed", err);
             if (!stopped) setError(t("scan.failed"));
           }
           if (!stopped) timer = setTimeout(() => void tick(), SCAN_EVERY_MS);
         };
         void tick();
       } catch (err: unknown) {
+        console.error("[BarcodeScanner] start failed", err);
         if (stopped) return;
         const denied = err instanceof DOMException && err.name === "NotAllowedError";
         setError(t(denied ? "scan.denied" : "scan.failed"));

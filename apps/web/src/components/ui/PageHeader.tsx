@@ -13,6 +13,9 @@ export function PageHeader({ title, subtitle, actions, className = "" }: PageHea
   // On phone screens with a back button, the title belongs in that top bar.
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => setSlot(document.getElementById("mobile-title")));
+  if (slot && !subtitle && !actions) {
+    return createPortal(<h1 className="truncate text-lg font-bold text-gray-900">{title}</h1>, slot);
+  }
   return (
     <header className={`flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-6 ${className}`}>
       <div className="min-w-0">

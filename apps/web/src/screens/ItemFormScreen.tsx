@@ -1230,39 +1230,39 @@ export function ItemFormScreen() {
         )}
 
         {/* Real Sticky Footer: same width, border-top, matches card, no overlapping */}
-        <div className="sticky bottom-0 z-20 rounded-xl border border-gray-200 bg-white/95 px-6 py-4 backdrop-blur-xs flex items-center justify-between gap-3 shadow-sm">
-          <div>
-            {editId !== null ? (
-              <button
-                type="button"
-                className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors shadow-2xs border ${
-                  isActive
-                    ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
-                    : "border-green-300 bg-green-50 text-green-800 hover:bg-green-100"
-                }`}
-                onClick={() => void onToggleArchiveFromForm()}
-                data-testid="item-form-toggle-archive"
-              >
-                {isActive ? t("items.action_archive") : t("items.action_restore")}
-              </button>
-            ) : null}
-          </div>
-          <div className="flex items-center gap-3">
+        <div className="sticky bottom-0 z-20 rounded-xl border border-gray-200 bg-white/95 px-3 py-3 sm:px-6 sm:py-4 backdrop-blur-xs flex flex-wrap items-center gap-2 sm:gap-3 shadow-sm">
+          {editId !== null ? (
             <button
               type="button"
-              className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 transition-colors shadow-2xs"
-              onClick={() => navigate("/items")}
+              className={`rounded-lg px-3 sm:px-4 py-2 text-sm font-semibold whitespace-nowrap transition-colors shadow-2xs border mr-auto ${
+                isActive
+                  ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                  : "border-green-300 bg-green-50 text-green-800 hover:bg-green-100"
+              }`}
+              onClick={() => void onToggleArchiveFromForm()}
+              data-testid="item-form-toggle-archive"
             >
-              {t("common.cancel")}
+              {isActive ? t("items.action_archive") : t("items.action_restore")}
             </button>
-            {lockedGroup && <p className="text-sm text-gray-600">{t("mtc.edit_on_marketplace")}</p>}
+          ) : null}
+          <button
+            type="button"
+            className={`rounded-lg border border-gray-300 bg-white px-3 sm:px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 whitespace-nowrap transition-colors shadow-2xs ${
+              editId === null ? "ml-auto" : ""
+            }`}
+            onClick={() => navigate("/items")}
+          >
+            {t("common.cancel")}
+          </button>
+          {lockedGroup && <p className="text-sm text-gray-600">{t("mtc.edit_on_marketplace")}</p>}
+          <div className={`flex items-center gap-2 sm:gap-3 ${showSaveBoth ? "max-sm:w-full" : ""}`}>
             <button
               type="submit"
               data-testid="item-save"
               disabled={busy || lockedGroup}
               className={showSaveBoth
-                ? "rounded-lg border border-blue-600 bg-white px-4 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50 transition-colors shadow-2xs"
-                : "rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors shadow-xs"}
+                ? "max-sm:flex-1 rounded-lg border border-blue-600 bg-white px-4 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50 whitespace-nowrap transition-colors shadow-2xs"
+                : "rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap transition-colors shadow-xs"}
             >
               {showSaveBoth ? t("item_form.save_billing") : t("common.save")}
             </button>
@@ -1272,7 +1272,7 @@ export function ItemFormScreen() {
                 data-testid="item-save-both"
                 disabled={busy}
                 onClick={() => void save("both")}
-                className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors shadow-xs"
+                className="max-sm:flex-1 rounded-lg bg-blue-600 px-4 sm:px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap transition-colors shadow-xs"
               >
                 {t("item_form.save_both")}
               </button>

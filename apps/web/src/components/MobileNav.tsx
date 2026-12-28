@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState, type ReactNode } from "react";
-import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 
+import { APP_NAME } from "@mytowncart-billing/core";
 import { t, type I18nKey } from "../i18n";
 import { useIsPhone } from "../lib/phone";
+import { useAppStore } from "../store/appStore";
 
 export interface MobileNavItem {
   to: string;
@@ -85,12 +87,59 @@ export function MobileNav({ items, footer }: { items: MobileNavItem[]; footer: R
   );
 }
 
-/** Top bar (back and title) for every screen that is not one of the bottom tabs. */
+/** Top bar for phones: branded app header on main tabs, back + title on secondary screens. */
 export function MobileBack() {
   const phone = useIsPhone();
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  if (!phone || TABS.includes(pathname)) return null;
+  const profile = useAppStore((s) => s.profile);
+  const subscriptionActive = useAppStore((s) => s.subscriptionActive);
+  if (!phone) return null;
+
+  if (TABS.includes(pathname)) {
+    const shopName = profile?.name?.trim();
+    return (
+      <header
+        className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-gray-200 bg-white px-3.5"
+        data-testid="mobile-header"
+      >
+        <NavLink
+          to="/"
+          aria-label={`${APP_NAME} home`}
+          className="flex min-w-0 items-center gap-2 focus:outline-none"
+        >
+          <img
+            src={`${import.meta.env.BASE_URL}brand/logo-mark.svg`}
+            alt={APP_NAME}
+            className="h-7 w-7 shrink-0"
+            data-testid="mobile-app-logo"
+          />
+          <div className="min-w-0 leading-tight">
+            <p className="truncate text-sm font-bold tracking-tight text-gray-900">
+              {shopName || "MyTownCart"}
+            </p>
+            <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-blue-600">
+              {shopName ? "MyTownCart Billing" : "Billing POS"}
+            </p>
+          </div>
+        </NavLink>
+        {subscriptionActive !== null ? (
+          <Link
+            to="/mytowncart"
+            data-testid="mobile-plan-badge"
+            className={
+              subscriptionActive
+                ? "shrink-0 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white"
+                : "shrink-0 rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-gray-700"
+            }
+          >
+            {subscriptionActive ? "Plus" : "Free"}
+          </Link>
+        ) : null}
+      </header>
+    );
+  }
+
   return (
     <div className="flex h-14 shrink-0 items-center gap-1 border-b border-gray-200 bg-white px-1">
       <button

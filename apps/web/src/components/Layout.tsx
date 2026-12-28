@@ -297,12 +297,12 @@ export function Layout({ children }: { children: ReactNode }) {
                   data-testid="sidebar-shop-logo"
                 />
               ) : (
-                <div
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white font-bold text-xs shadow-xs"
+                <img
+                  src={`${import.meta.env.BASE_URL}brand/logo-mark.svg`}
+                  alt={APP_NAME}
+                  className="h-8 w-8 shrink-0 rounded-lg shadow-xs"
                   data-testid="sidebar-default-logo"
-                >
-                  MTC
-                </div>
+                />
               )}
             </NavLink>
             <button
@@ -333,12 +333,12 @@ export function Layout({ children }: { children: ReactNode }) {
                     data-testid="sidebar-shop-logo"
                   />
                 ) : (
-                  <div
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white font-bold text-xs shadow-xs"
+                  <img
+                    src={`${import.meta.env.BASE_URL}brand/logo-mark.svg`}
+                    alt={APP_NAME}
+                    className="h-8 w-8 shrink-0 rounded-lg shadow-xs"
                     data-testid="sidebar-default-logo"
-                  >
-                    MTC
-                  </div>
+                  />
                 )}
                 <div className="leading-tight min-w-0">
                   <p className="font-bold text-sm text-gray-900 tracking-tight truncate group-hover:text-blue-600 transition-colors">

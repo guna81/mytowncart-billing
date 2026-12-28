@@ -43,7 +43,8 @@ export function ScanButton({ onCode, onLive, testId }: { onCode(code: string): v
   const readPhoto = async (file: File) => {
     setBusy(true);
     try {
-      const found = await (await import("../lib/scanner")).createDetector().detect(file);
+      const detector = await (await import("../lib/scanner")).createDetector();
+      const found = await detector.detect(file);
       const code = found.find((f) => f.rawValue)?.rawValue;
       if (code) onCode(code);
       else setFailed(true);

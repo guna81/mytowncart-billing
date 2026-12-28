@@ -143,7 +143,7 @@ export function SettingsScreen() {
       <div
         role="tablist"
         aria-label={t("settings.title")}
-        className="flex gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] border-b border-gray-200"
+        className="flex gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] border-b border-gray-200 max-md:-mx-4 max-md:-mt-4 max-md:bg-white max-md:px-2"
       >
         {SETTINGS_TABS.map((tab) => {
           const active = activeTab === tab;
