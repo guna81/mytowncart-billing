@@ -978,6 +978,15 @@ export class TauriRepository implements BillingRepository {
     }
   }
 
+  async resetAllPins(): Promise<void> {
+    const invoke = await this.getInvoke();
+    try {
+      await invoke("reset_all_pins", {});
+    } finally {
+      setSessionToken(null);
+    }
+  }
+
   async recordAuditLog(input: AuditLogInput): Promise<number> {
     const invoke = await this.getInvoke();
     return invoke<number>("record_audit_log", {

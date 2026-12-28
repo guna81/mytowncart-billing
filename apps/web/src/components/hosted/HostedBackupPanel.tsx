@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-/** Settings → Cloud backup, shown instead of the desktop backup panels in the hosted web app (D13). */
+/** Settings → Data & app → Cloud backup, shown instead of the desktop backup panels in the hosted web app (D13). */
 import { useEffect, useState } from "react";
 
+import { formatRecoveryKey, parseRecoveryKey } from "@mytowncart-billing/backup";
 import { t } from "../../i18n";
-import { loadConnection } from "../../lib/connection";
 import {
   formattedLocalKey,
   keyMode,
@@ -12,11 +12,16 @@ import {
   type KeyMode,
 } from "../../lib/hosted/backupKey";
 import { backupNow, useCloudBackupStatus } from "../../lib/hosted/cloudBackup";
+import { idbGet, idbSet } from "../../lib/hosted/idb";
 import { DESKTOP_DOWNLOAD_URL, isAndroidApp } from "../../lib/hosted/mode";
-import { getHostedRepository, signOutKeepingData } from "../../lib/hosted/session";
-import { CloudBackupQuotaCard } from "../CloudBackupQuotaCard";
+import { getHostedRepository } from "../../lib/hosted/session";
+import { downloadRecoverySheet, printRecoverySheet } from "../../lib/recoverySheet";
+import { getRepository } from "../../lib/repository";
+import { VerifyRecoveryKeyBox } from "../VerifyRecoveryKeyBox";
 import { LegalLinks } from "./LegalLinks";
 import { RecoveryKeyConfirm } from "./RecoveryKeyConfirm";
+
+const HOSTED_KEY_VERIFIED_IDB = "backupKey.verifiedAt";
 
 const btnPrimary =
   "rounded bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:bg-blue-300";
@@ -25,22 +30,31 @@ const btnSecondary =
 
 export function HostedBackupPanel() {
   const status = useCloudBackupStatus();
-  const [sellerName, setSellerName] = useState("");
   const [key, setKey] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [signingOut, setSigningOut] = useState(false);
   const [mode, setMode] = useState<KeyMode | null>(null);
   const [choosingPrivate, setChoosingPrivate] = useState(false);
   const [switching, setSwitching] = useState(false);
+  const [verifiedAt, setVerifiedAt] = useState<string | null>(null);
+  const [shopName, setShopName] = useState<string | undefined>(undefined);
 
   useEffect(() => {
-    void loadConnection().then((c) => setSellerName(c?.sellerName ?? ""));
     void keyMode().then(setMode);
+    void idbGet<string>(HOSTED_KEY_VERIFIED_IDB)
+      .then((v) => setVerifiedAt(v ?? null))
+      .catch(() => {});
+    void getRepository()
+      .getShopProfile()
+      .then((p) => setShopName(p?.name || undefined))
+      .catch(() => {});
   }, []);
 
   const becomePrivate = async (fresh: Uint8Array) => {
     await switchToPrivate(fresh);
+    const now = new Date().toISOString();
+    await idbSet(HOSTED_KEY_VERIFIED_IDB, now).catch(() => {});
+    setVerifiedAt(now);
     setMode("private");
     setChoosingPrivate(false);
     setKey(null);
@@ -48,6 +62,17 @@ export function HostedBackupPanel() {
     // Seal the shop with the new key straight away.
     const persisted = getHostedRepository();
     if (persisted) void backupNow(persisted);
+  };
+
+  const verifyPrivateKey = async (typed: string): Promise<boolean> => {
+    const parsed = parseRecoveryKey(typed);
+    if (!parsed) return false;
+    const stored = await formattedLocalKey();
+    if (!stored || formatRecoveryKey(parsed) !== stored) return false;
+    const now = new Date().toISOString();
+    await idbSet(HOSTED_KEY_VERIFIED_IDB, now).catch(() => {});
+    setVerifiedAt(now);
+    return true;
   };
 
   const becomeManaged = async () => {
@@ -72,21 +97,9 @@ export function HostedBackupPanel() {
     if (await backupNow(persisted)) setMessage(t("hosted.backup_done"));
   };
 
-  const signOut = async () => {
-    setSigningOut(true);
-    setError(null);
-    try {
-      await signOutKeepingData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      setSigningOut(false);
-    }
-  };
-
   return (
     <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-xs space-y-3" data-testid="hosted-backup-panel">
       <h2 className="font-semibold text-gray-800">{t("hosted.panel_title")}</h2>
-      {sellerName ? <p className="text-sm text-gray-700">{t("hosted.panel_signed_in", { name: sellerName })}</p> : null}
       <p className="text-sm text-gray-600" data-testid="hosted-last-backup">
         {status.lastSuccessAt
           ? t("hosted.last_backup", { when: new Date(status.lastSuccessAt).toLocaleString() })
@@ -95,7 +108,6 @@ export function HostedBackupPanel() {
           ? ` (${(status.lastSnapshotBytes / (1024 * 1024)).toFixed(1)} MB)`
           : ""}
       </p>
-      <CloudBackupQuotaCard refreshSignal={status.lastSuccessAt} />
       {status.storagePersisted === false ? (
         <p className="rounded bg-amber-50 px-3 py-2 text-xs text-amber-800" data-testid="hosted-storage-not-persisted">
           {t("hosted.storage_not_persisted")}
@@ -125,11 +137,31 @@ export function HostedBackupPanel() {
             {t("hosted.show_key")}
           </button>
         ) : null}
-        <button type="button" className={btnSecondary} disabled={signingOut} onClick={() => void signOut()} data-testid="hosted-sign-out">
-          {t("hosted.sign_out")}
-        </button>
       </div>
-      {key ? <p className="rounded bg-amber-50 p-2 font-mono text-sm font-bold break-all">{key}</p> : null}
+      {key ? (
+        <div className="space-y-2">
+          <p className="rounded bg-amber-50 p-2 font-mono text-sm font-bold break-all">{key}</p>
+          <div className="flex flex-wrap gap-3 text-xs">
+            <button
+              type="button"
+              className="text-blue-700 underline cursor-pointer"
+              onClick={() => void printRecoverySheet(key, shopName)}
+            >
+              {t("hosted.key_print")}
+            </button>
+            <button
+              type="button"
+              className="text-blue-700 underline cursor-pointer"
+              onClick={() => downloadRecoverySheet(key, shopName)}
+            >
+              {t("backup.key_download")}
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {mode === "private" ? (
+        <VerifyRecoveryKeyBox verifiedAt={verifiedAt} onVerify={verifyPrivateKey} />
+      ) : null}
       {error ? <p className="text-sm text-red-700">{error}</p> : null}
       {mode !== null ? (
         <div className="border-t border-gray-100 pt-3 space-y-2" data-testid="hosted-key-mode">
@@ -145,6 +177,7 @@ export function HostedBackupPanel() {
             <RecoveryKeyConfirm
               title={t("hosted.private_title")}
               intro={t("hosted.private_intro")}
+              shopName={shopName}
               onConfirmed={becomePrivate}
               onCancel={() => setChoosingPrivate(false)}
             />
@@ -160,7 +193,7 @@ export function HostedBackupPanel() {
         <p className="text-sm text-gray-600 border-t border-gray-100 pt-3">
           {t("hosted.download_hint")}{" "}
           <a href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-blue-700 underline">
-            {t("hosted.download_desktop")}
+            {t("hosted.download_apps")}
           </a>
         </p>
       ) : null}

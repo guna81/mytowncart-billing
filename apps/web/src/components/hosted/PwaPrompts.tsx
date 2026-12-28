@@ -192,7 +192,7 @@ export function PwaInstallNavButton({ collapsed = false }: { collapsed?: boolean
   );
 }
 
-/** Hosted-mode Settings → System card for PWA installation and app updates. */
+/** Hosted-mode Settings → Data & app card for PWA installation and app updates. */
 export function PwaSettingsCard() {
   const pwa = usePwaState();
   const [showIosGuide, setShowIosGuide] = useState(false);

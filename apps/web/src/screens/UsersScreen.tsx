@@ -94,6 +94,15 @@ function UserDialog({
           onChange={(e) => setPin(e.target.value)}
         />
 
+        {role === "owner" ? (
+          <p
+            className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+            data-testid="owner-pin-warning"
+          >
+            {t("users.owner_pin_warning")}
+          </p>
+        ) : null}
+
         <div className="flex items-center gap-2">
           <input
             type="checkbox"

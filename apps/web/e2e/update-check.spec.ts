@@ -9,7 +9,7 @@ test.describe("Update check flow (web mode)", () => {
     // Update button should never be visible in sidebar in pure web mode
     await expect(page.getByTestId("update-available-btn")).not.toBeVisible();
 
-    // Navigate to settings → App & system tab
+    // Navigate to settings → Data & app tab
     await page.goto("/#/settings");
     await page.getByTestId("settings-tab-system").click();
     await expect(page.getByTestId("check-updates-btn")).toBeVisible();

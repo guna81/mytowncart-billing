@@ -22,7 +22,7 @@ via `t(key)`; add a key there rather than hard-coding a string.
 | `#/stock-audit` | `StockAuditScreen` | physical stock counts and corrections |
 | `#/day-end` | `DayEndScreen` | cash count, variance, closure and Z-report |
 | `#/users` | `UsersScreen` | user, role and PIN records |
-| `#/settings` | `SettingsScreen` | shop profile, backup, diagnostics, updates check, printer/language notes |
+| `#/settings` | `SettingsScreen` | shop profile, documents & printing, data & app (backup, language, updates, diagnostics) |
 
 For source/release availability, see [recent improvements](WHATS-NEW.md).
 
@@ -163,11 +163,13 @@ open. The browser build disables the button with an explanation.
 
 - **Shop profile:** name, phone, address, GSTIN, receipt footer, invoice
   prefix, low-stock threshold, GST-registered, prices include tax.
-- **Backup and restore:** see `BACKUP.md`. Both hosted cloud backup and
-  opt-in desktop cloud backup display a live storage quota bar, snapshot count,
-  daily restore points, and (for Free accounts) a Plus comparison
-  link. The plain browser dev build shows a note that local backups need the
-  desktop app.
+- **Tabs:** *Shop*, *Documents & printing* and *Data & app* (backup, language,
+  updates, LAN, diagnostics, demo and reset).
+- **Backup and restore:** see `BACKUP.md`. The plain browser dev build shows a
+  note that local backups need the desktop app.
+- **Account page** (`#/mytowncart`): signed-in shop, sign out (web) or log out
+  (desktop), plan, and the cloud storage bar with snapshot count, daily restore
+  points and (for Free accounts) a Plus comparison link.
 - **Pilot diagnostics:** off by default; enabling keeps an in-memory log of
   screens visited (ids collapsed) and errors (message only). *Show and copy
   report* produces the environment summary plus events, with recovery keys
@@ -183,7 +185,7 @@ open. The browser build disables the button with an explanation.
 - **Updates:** desktop checks GitHub Releases at launch (at most once per 24
   hours) and from Settings (**Check for updates** → manual download). The hosted
   web PWA shows an in-app **Refresh to update** banner when a new service worker
-  is waiting and an **Install app** card in **Settings → System**.
+  is waiting and an **Install app** card in **Settings → Data & app**.
 - **LAN server (development):** start/stop, port, autostart, URL copy and QR
   sharing. See [LAN setup and access limits](LAN.md).
 

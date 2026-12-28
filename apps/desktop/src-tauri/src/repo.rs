@@ -2612,6 +2612,13 @@ pub fn verify_pin(conn: &Connection, pin: &str, required_role: Option<&str>) -> 
     Ok(found)
 }
 
+/// Clear all stored PIN hashes so the terminal returns to setup mode (local recovery only).
+pub fn reset_all_pins(conn: &Connection) -> RepoResult<usize> {
+    let deleted = conn.execute("DELETE FROM user_pins", []).map_err(err)?;
+    conn.execute("UPDATE users SET pin = '' WHERE pin <> ''", []).map_err(err)?;
+    Ok(deleted)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuditLogPayload {
@@ -4503,6 +4510,14 @@ mod tests {
         let v_cashier = verify_pin(&conn, "5678", None).unwrap();
         assert!(v_cashier.is_some());
         assert_eq!(v_cashier.unwrap().id, u2);
+
+        // Local PIN reset clears all stored PINs and disables login_required
+        assert!(crate::auth::login_required(&conn));
+        let cleared = reset_all_pins(&conn).unwrap();
+        assert_eq!(cleared, 2);
+        assert!(!crate::auth::login_required(&conn));
+        assert!(verify_pin(&conn, "1234", Some("owner")).unwrap().is_none());
+        assert!(verify_pin(&conn, "5678", None).unwrap().is_none());
 
         // Audit log
         let log_id = record_audit_log(

@@ -102,9 +102,9 @@ test.describe("Hosted web app PWA", () => {
     await context.setOffline(false);
     await expect(page.getByTestId("pwa-offline-banner")).toBeHidden();
 
-    // Settings → System tab renders the hosted PWA install & updates card
+    // Settings → Data & app tab renders the hosted PWA install & updates card
     await page.goto("/#/settings");
-    await page.getByRole("tab", { name: /system/i }).click();
+    await page.getByTestId("settings-tab-system").click();
     await expect(page.getByTestId("pwa-settings-card")).toBeVisible();
     await expect(page.getByTestId("pwa-settings-install-btn")).toBeVisible();
     await expect(page.getByTestId("pwa-check-updates-btn")).toBeVisible();

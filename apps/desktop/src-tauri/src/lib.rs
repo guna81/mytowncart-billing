@@ -477,6 +477,23 @@ fn logout(state: tauri::State<'_, AppState>, session: Option<String>) -> Result<
     Ok(())
 }
 
+/// Local-only owner PIN recovery: clears all stored PIN hashes and sessions.
+/// Intentionally NOT exposed on the LAN HTTP server (`server.rs`).
+#[tauri::command]
+fn reset_all_pins(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let conn = state.conn.lock().map_err(|e| e.to_string())?;
+    let cleared = repo::reset_all_pins(&conn)?;
+    state.auth.clear_sessions();
+    state.auth.record_success();
+    auth::audit(
+        &conn,
+        None,
+        "pins_reset",
+        format!("Cleared {cleared} user PIN(s) via local owner recovery"),
+    );
+    Ok(())
+}
+
 #[tauri::command]
 fn record_audit_log(
     state: tauri::State<'_, AppState>,
@@ -1385,6 +1402,7 @@ pub fn run(driver_script: Option<String>) {
             list_users,
             verify_pin,
             logout,
+            reset_all_pins,
             record_audit_log,
             list_audit_logs,
             apply_stock_audit,

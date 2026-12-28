@@ -2,6 +2,11 @@
 
 Reviewed against the working source on November 6, 2026.
 
+## Unreleased
+
+- **Account page:** the MyTownCart page is now **Account**, and holds sign out and the cloud storage bar.
+- **Data & app tab:** *Backup & data* and *App & system* are now one Settings tab.
+
 ## Release status
 
 The latest published installer is [v0.1.13](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.13).

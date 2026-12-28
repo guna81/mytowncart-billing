@@ -25,6 +25,7 @@ import {
 } from "../lib/cryptoStore";
 import {
   downloadDesktopCloudBackup,
+  fetchManagedDesktopKey,
   hasBackupWriteScope,
   listDesktopCloudBackups,
 } from "../lib/desktopCloudBackup";
@@ -53,6 +54,7 @@ export function RestoreFlow() {
   const [cloudAvailable, setCloudAvailable] = useState(false);
   const [cloudList, setCloudList] = useState<CloudBackup[] | null>(null);
   const [cloudId, setCloudId] = useState("");
+  const [managedKey, setManagedKey] = useState<Uint8Array | null>(null);
   const [path, setPath] = useState("");
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -78,6 +80,9 @@ export function RestoreFlow() {
         setCloudList([]);
         setError(t("backup.restore_failed", { message: errorText(err) }));
       });
+    void fetchManagedDesktopKey()
+      .then(setManagedKey)
+      .catch(() => setManagedKey(null));
   }, [source, cloudAvailable, cloudList, cloudId]);
 
   if (!isInTauri()) return <p className="text-gray-500">{t("backup.unsupported")}</p>;
@@ -116,9 +121,11 @@ export function RestoreFlow() {
     reset();
     setBusy(true);
     try {
+      const effectiveKey: string | Uint8Array =
+        source === "cloud" && key.trim() === "" && managedKey !== null ? managedKey : key;
       const out =
         source === "cloud"
-          ? await openBackupBytes(await downloadDesktopCloudBackup(cloudId), key)
+          ? await openBackupBytes(await downloadDesktopCloudBackup(cloudId), effectiveKey)
           : await openBackupFile(invokeRaw, path.trim(), key);
       if (!out.ok) {
         setError(
@@ -243,11 +250,20 @@ export function RestoreFlow() {
           </div>
         </label>
       )}
+      {source === "cloud" && managedKey !== null ? (
+        <p
+          className="mt-2 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-800"
+          data-testid="backup-restore-managed-key"
+        >
+          {t("backup.restore_managed_key_hint")}
+        </p>
+      ) : null}
       <label className={`${labelCls} mt-2`}>
         {t("backup.restore_key")}
         <input
           className={inputCls}
           data-testid="backup-restore-key"
+          placeholder={source === "cloud" && managedKey !== null ? t("backup.restore_key_optional_ph") : undefined}
           value={key}
           onChange={(e) => {
             setKey(e.target.value);
@@ -289,7 +305,12 @@ export function RestoreFlow() {
           type="button"
           className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm"
           data-testid="backup-restore-check"
-          disabled={busy || (source === "cloud" ? cloudId === "" : path.trim() === "") || key.trim() === ""}
+          disabled={
+            busy ||
+            (source === "cloud"
+              ? cloudId === "" || (key.trim() === "" && managedKey === null)
+              : path.trim() === "" || key.trim() === "")
+          }
           onClick={() => void check()}
         >
           {busy && !opened ? t("backup.checking") : t("backup.check")}

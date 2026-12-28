@@ -1590,6 +1590,21 @@ export class MemoryRepository implements BillingRepository {
     setSessionToken(null);
   }
 
+  async resetAllPins(): Promise<void> {
+    this.pins.clear();
+    for (const [id, user] of this.users.entries()) {
+      if (user.hasPin) {
+        this.users.set(id, { ...user, hasPin: false });
+      }
+    }
+    setSessionToken(null);
+    await this.recordAuditLog({
+      userId: null,
+      action: "pins_reset",
+      details: "All user PINs cleared via owner recovery",
+    });
+  }
+
   async recordAuditLog(input: AuditLogInput): Promise<number> {
     if (!input.action.trim()) throw new Error("audit action is required");
     const id = this.nextIds.auditLog++;

@@ -32,7 +32,7 @@ versus the published installer. LAN access is a development feature; follow
    trusts until the first count. Re-importing a CSV with existing barcodes
    updates those items but **ignores** their `opening_stock` column; use the
    Stock screen's adjust/purchase action for later corrections.
-7. **Backup:** Settings → Backup and restore → create the recovery key,
+7. **Backup:** Settings → Data & app → Backup and restore → create the recovery key,
    write it down, acknowledge, plug in a USB drive, enter its folder,
    remember it, and run *Back up now*. Confirm the file exists on the drive
    and that a second computer can open it with the key (optional but

@@ -3,9 +3,10 @@ import { useCallback, useEffect, useState } from "react";
 import { MarketplaceError } from "@mytowncart-billing/connector-mytowncart";
 
 import { t } from "../i18n";
-import { CloudBackupQuotaCard } from "./CloudBackupQuotaCard";
 import { loadConnection, subscribeToMarketplaceSession } from "../lib/connection";
 import {
+  disableManagedDesktopKey,
+  enableManagedDesktopKey,
   getDesktopCloudSettings,
   hasBackupWriteScope,
   setDesktopCloudEnabled,
@@ -22,6 +23,7 @@ export function DesktopCloudBackupSection({ keyReady }: Props) {
   const [hasScope, setHasScope] = useState(false);
   const [settings, setSettings] = useState<DesktopCloudSettings | null>(null);
   const [busy, setBusy] = useState(false);
+  const [switchingKeyMode, setSwitchingKeyMode] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -30,7 +32,13 @@ export function DesktopCloudBackupSection({ keyReady }: Props) {
     setSignedIn(conn !== null);
     setHasScope(hasBackupWriteScope(conn?.scopes));
     if (conn) {
-      setSettings(await getDesktopCloudSettings().catch(() => ({ enabled: false, lastSuccessAt: null })));
+      setSettings(
+        await getDesktopCloudSettings().catch(() => ({
+          enabled: false,
+          lastSuccessAt: null,
+          keyMode: "private" as const,
+        })),
+      );
     }
   }, []);
 
@@ -51,6 +59,37 @@ export function DesktopCloudBackupSection({ keyReady }: Props) {
       setSettings(next);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleEnableManaged = async () => {
+    setSwitchingKeyMode(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const next = await enableManagedDesktopKey();
+      setSettings(next);
+      setMessage(t("backup.cloud_managed_enabled"));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg === "no_recovery_key" ? t("backup.key_required") : msg);
+    } finally {
+      setSwitchingKeyMode(false);
+    }
+  };
+
+  const handleDisableManaged = async () => {
+    setSwitchingKeyMode(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const next = await disableManagedDesktopKey();
+      setSettings(next);
+      setMessage(t("backup.cloud_managed_disabled"));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSwitchingKeyMode(false);
     }
   };
 
@@ -114,7 +153,40 @@ export function DesktopCloudBackupSection({ keyReady }: Props) {
               ? t("backup.cloud_last", { when: new Date(settings.lastSuccessAt).toLocaleString() })
               : t("backup.cloud_never")}
           </p>
-          <CloudBackupQuotaCard refreshSignal={settings?.lastSuccessAt ?? null} />
+
+          {settings?.keyMode === "managed" ? (
+            <div
+              className="rounded-lg border border-blue-200 bg-blue-50/70 p-3 space-y-2 text-xs text-blue-950"
+              data-testid="desktop-cloud-managed-status"
+            >
+              <p>{t("backup.cloud_managed_info")}</p>
+              <button
+                type="button"
+                className="rounded border border-blue-300 bg-white px-2.5 py-1 text-xs font-medium text-blue-800 hover:bg-blue-50 disabled:opacity-50"
+                data-testid="desktop-cloud-disable-managed"
+                disabled={switchingKeyMode}
+                onClick={() => void handleDisableManaged()}
+              >
+                {switchingKeyMode ? t("common.saving") : t("backup.cloud_switch_private")}
+              </button>
+            </div>
+          ) : (
+            <div
+              className="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-2 text-xs text-amber-900"
+              data-testid="desktop-cloud-private-warning"
+            >
+              <p>{t("backup.cloud_private_warning")}</p>
+              <button
+                type="button"
+                className="rounded border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                data-testid="desktop-cloud-enable-managed"
+                disabled={switchingKeyMode || !keyReady}
+                onClick={() => void handleEnableManaged()}
+              >
+                {switchingKeyMode ? t("common.saving") : t("backup.cloud_switch_managed")}
+              </button>
+            </div>
+          )}
         </>
       )}
       {message ? <p className="text-sm text-green-700">{message}</p> : null}

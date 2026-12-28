@@ -13,9 +13,11 @@ import {
   BACKUP_SETTINGS_KEY,
   defaultBackupDir,
   folderExists,
+  formatRecoveryKey,
   joinPath,
   openFolder,
   parseBackupSettings,
+  parseRecoveryKey,
   sameVolume,
   writeBackupRaw,
   type LocalBackupSettings,
@@ -23,17 +25,22 @@ import {
 
 import { t } from "../i18n";
 import {
-  createRecoveryKey,
   encryptMasterBackup,
   hasRecoveryKey,
   revealRecoveryKey,
+  saveRecoveryKey,
   verifyWrittenBackup,
 } from "../lib/cryptoStore";
+import { downloadRecoverySheet, printRecoverySheet } from "../lib/recoverySheet";
 import { invoke, invokeRaw, pickPath } from "../lib/shell";
 import { RestoreFlow } from "./RestoreFlow";
 import { DesktopCloudBackupSection } from "./DesktopCloudBackupSection";
+import { RecoveryKeyConfirm } from "./hosted/RecoveryKeyConfirm";
+import { VerifyRecoveryKeyBox } from "./VerifyRecoveryKeyBox";
 import { getRepository } from "../lib/repository";
 import { isInTauri } from "../lib/tauri";
+
+const KEY_VERIFIED_AT_SETTING = "backup.keyVerifiedAt";
 
 const inputCls = "mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 shadow-2xs";
 const labelCls = "block text-sm font-medium text-gray-700";
@@ -55,7 +62,9 @@ function errorText(err: unknown): string {
 export function BackupPanel() {
   const supported = isInTauri();
   const [keyState, setKeyState] = useState<"loading" | "none" | "ready">("loading");
-  const [freshKey, setFreshKey] = useState<string | null>(null);
+  const [creatingKey, setCreatingKey] = useState(false);
+  const [keyVerifiedAt, setKeyVerifiedAt] = useState<string | null>(null);
+  const [shopName, setShopName] = useState<string | undefined>(undefined);
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [settings, setSettings] = useState<LocalBackupSettings | null>(null);
@@ -67,7 +76,15 @@ export function BackupPanel() {
 
   const refreshKey = useCallback(async () => {
     if (!supported) return;
-    setKeyState((await hasRecoveryKey(invoke)) ? "ready" : "none");
+    const ready = await hasRecoveryKey(invoke);
+    setKeyState(ready ? "ready" : "none");
+    const repo = getRepository();
+    const [verified, profile] = await Promise.all([
+      repo.getAppSetting(KEY_VERIFIED_AT_SETTING).catch(() => null),
+      repo.getShopProfile().catch(() => null),
+    ]);
+    setKeyVerifiedAt(verified || null);
+    setShopName(profile?.name || undefined);
   }, [supported]);
 
   const refreshSettings = useCallback(async () => {
@@ -110,10 +127,25 @@ export function BackupPanel() {
     void refreshSettings();
   }, [refreshKey, refreshSettings]);
 
-  const createKey = async () => {
+  const confirmNewKey = async (raw: Uint8Array) => {
     setError(null);
-    setFreshKey(await createRecoveryKey(invoke));
+    await saveRecoveryKey(invoke, raw);
+    const now = new Date().toISOString();
+    await getRepository().setAppSetting(KEY_VERIFIED_AT_SETTING, now).catch(() => {});
+    setKeyVerifiedAt(now);
+    setCreatingKey(false);
     setKeyState("ready");
+  };
+
+  const verifySavedKey = async (typed: string): Promise<boolean> => {
+    const parsed = parseRecoveryKey(typed);
+    if (!parsed) return false;
+    const stored = await revealRecoveryKey(invoke);
+    if (!stored || formatRecoveryKey(parsed) !== stored) return false;
+    const now = new Date().toISOString();
+    await getRepository().setAppSetting(KEY_VERIFIED_AT_SETTING, now).catch(() => {});
+    setKeyVerifiedAt(now);
+    return true;
   };
 
   const copyKey = async () => {
@@ -257,62 +289,79 @@ export function BackupPanel() {
           <div className="mt-4 border-t border-gray-100 pt-3">
             <h3 className="font-medium text-gray-800">{t("backup.key")}</h3>
             {keyState === "loading" ? <p>{t("common.loading")}</p> : null}
-            {keyState === "none" ? (
+            {keyState === "none" && !creatingKey ? (
               <button
                 type="button"
                 className={`${btnPrimary} mt-2`}
                 data-testid="backup-create-key"
-                onClick={() => void createKey()}
+                onClick={() => {
+                  setError(null);
+                  setCreatingKey(true);
+                }}
               >
                 {t("backup.key_create")}
               </button>
+            ) : null}
+            {creatingKey ? (
+              <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50/40 p-4" data-testid="backup-key-panel">
+                <RecoveryKeyConfirm
+                  title={t("backup.key_create_title")}
+                  intro={t("backup.key_show_once")}
+                  shopName={shopName}
+                  onConfirmed={confirmNewKey}
+                  onCancel={() => setCreatingKey(false)}
+                />
+              </div>
             ) : null}
             {keyState === "ready" ? (
               <p className="mt-1 text-green-700" data-testid="backup-key-ready">
                 {t("backup.key_ready")}
               </p>
             ) : null}
-            {freshKey ? (
-              <div className="mt-2 rounded bg-amber-50 p-3" data-testid="backup-key-panel">
-                <p className="text-amber-900">{t("backup.key_show_once")}</p>
-                <p className="my-2 break-all font-mono text-lg font-bold tracking-wider" data-testid="backup-key">
-                  {freshKey}
-                </p>
-                <button
-                  type="button"
-                  className="rounded border border-amber-300 bg-white px-3 py-1.5 text-sm"
-                  data-testid="backup-key-ack"
-                  onClick={() => setFreshKey(null)}
-                >
-                  {t("backup.key_saved")}
-                </button>
-              </div>
-            ) : null}
-            {keyState === "ready" && !freshKey ? (
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm"
-                  data-testid="backup-key-reveal"
-                  onClick={() => void revealRecoveryKey(invoke).then(setRevealedKey)}
-                >
-                  {t("backup.key_reveal")}
-                </button>
-                {revealedKey ? (
-                  <>
-                    <code className="break-all rounded bg-gray-100 px-2 py-1" data-testid="backup-key-value">
-                      {revealedKey}
-                    </code>
-                    <button
-                      type="button"
-                      className="text-sm text-blue-700 underline"
-                      onClick={() => void copyKey()}
-                    >
-                      {copied ? t("backup.key_copied") : t("backup.key_copy")}
-                    </button>
-                  </>
-                ) : null}
-              </div>
+            {keyState === "ready" && !creatingKey ? (
+              <>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm"
+                    data-testid="backup-key-reveal"
+                    onClick={() => void revealRecoveryKey(invoke).then(setRevealedKey)}
+                  >
+                    {t("backup.key_reveal")}
+                  </button>
+                  {revealedKey ? (
+                    <>
+                      <code className="break-all rounded bg-gray-100 px-2 py-1" data-testid="backup-key-value">
+                        {revealedKey}
+                      </code>
+                      <button
+                        type="button"
+                        className="text-sm text-blue-700 underline"
+                        onClick={() => void copyKey()}
+                      >
+                        {copied ? t("backup.key_copied") : t("backup.key_copy")}
+                      </button>
+                      <button
+                        type="button"
+                        className="text-sm text-blue-700 underline"
+                        data-testid="backup-key-print"
+                        onClick={() => void printRecoverySheet(revealedKey, shopName)}
+                      >
+                        {t("hosted.key_print")}
+                      </button>
+                      <button
+                        type="button"
+                        className="text-sm text-blue-700 underline"
+                        data-testid="backup-key-download"
+                        onClick={() => downloadRecoverySheet(revealedKey, shopName)}
+                      >
+                        {t("backup.key_download")}
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+                <VerifyRecoveryKeyBox verifiedAt={keyVerifiedAt} onVerify={verifySavedKey} />
+              </>
             ) : null}
           </div>
 

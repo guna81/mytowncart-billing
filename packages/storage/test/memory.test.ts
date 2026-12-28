@@ -1125,4 +1125,20 @@ describe("shared catalog identity", () => {
     expect(item?.stockMilli).toBe(12000);
     expect(item?.pricePaise).toBe(6100);
   });
+
+  it("resetAllPins clears all stored PINs and records an audit log entry", async () => {
+    await repo.upsertUser({ name: "Owner", role: "owner", pin: "1234", isActive: true });
+    await repo.upsertUser({ name: "Cashier", role: "cashier", pin: "5678", isActive: true });
+    expect(await repo.verifyPin("1234", "owner")).not.toBeNull();
+    expect(await repo.verifyPin("5678", "cashier")).not.toBeNull();
+
+    await repo.resetAllPins();
+
+    expect(await repo.verifyPin("1234")).toBeNull();
+    expect(await repo.verifyPin("5678")).toBeNull();
+    const users = await repo.listUsers();
+    expect(users.every((u) => !u.hasPin)).toBe(true);
+    const logs = await repo.listAuditLogs(10);
+    expect(logs.some((l) => l.action === "pins_reset")).toBe(true);
+  });
 });

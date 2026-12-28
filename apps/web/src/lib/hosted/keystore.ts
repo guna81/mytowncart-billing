@@ -44,9 +44,14 @@ function deviceKey(): Promise<CryptoKey> {
   return deviceKeyPromise;
 }
 
+/** Drop the in-memory AES-GCM device key handle (e.g. after clearing IndexedDB). */
+export function resetDeviceKeyCache(): void {
+  deviceKeyPromise = null;
+}
+
 /** Reset in-memory key cache for unit tests. */
 export function _resetDeviceKeyCacheForTest(): void {
-  deviceKeyPromise = null;
+  resetDeviceKeyCache();
 }
 
 async function getSecret(key: string): Promise<string | null> {

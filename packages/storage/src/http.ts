@@ -61,4 +61,8 @@ export class HttpRepository extends TauriRepository {
   constructor(baseUrl?: string) {
     super(createHttpInvoker(baseUrl));
   }
+
+  override async resetAllPins(): Promise<void> {
+    throw new Error("PIN reset is only allowed on the main terminal, not over LAN.");
+  }
 }

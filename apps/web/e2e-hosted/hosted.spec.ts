@@ -207,7 +207,7 @@ async function signIn(page: Page) {
 }
 
 async function backUpFromSettings(page: Page) {
-  await page.goto("/#/settings");
+  await page.goto("/#/settings?tab=system");
   await page.getByTestId("hosted-backup-now").click();
   await expect(page.getByTestId("hosted-last-backup")).not.toHaveText(/Not backed up/);
 }
@@ -270,7 +270,7 @@ test("private mode: the seller keeps the key and restores with it", async ({ bro
   await signIn(page);
   await expect(page.getByTestId("pos-scan")).toBeVisible();
 
-  await page.goto("/#/settings");
+  await page.goto("/#/settings?tab=system");
   await page.getByTestId("hosted-use-private").click();
   const keyBox = page.getByTestId("hosted-key");
   await expect(keyBox).toBeVisible();
@@ -302,6 +302,7 @@ test("private mode: the seller keeps the key and restores with it", async ({ bro
   await page2.goto("/#/settings");
   await expect(page2.locator("body")).toContainText("Test Kirana");
   await expect(page2.locator("body")).toContainText("12 MG Road, Chennai");
+  await page2.getByTestId("settings-tab-system").click();
   await expect(page2.getByTestId("hosted-use-managed")).toBeVisible();
   await fresh.close();
 });
@@ -366,7 +367,7 @@ test("logging out preserves shop data and rejects a different shop", async ({ br
   await page.getByTestId("category-modal-name").fill("Saved shop category");
   await page.getByTestId("category-modal-save").click();
   await expect(page.getByText("Saved shop category")).toBeVisible();
-  await page.goto("/#/settings");
+  await page.goto("/#/mytowncart");
   await page.getByTestId("hosted-sign-out").click();
   await expect(page.getByTestId("hosted-signin")).toBeVisible();
 

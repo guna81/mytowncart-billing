@@ -47,7 +47,7 @@ describe("SettingsScreen tabs", () => {
     };
   }
 
-  it("defaults to the Shop tab and switches across all four tabs", () => {
+  it("defaults to the Shop tab and switches across all three tabs", () => {
     const { container, unmount } = renderSettings();
     try {
       expect(container.querySelector('[data-testid="settings-save"]')).not.toBeNull();
@@ -67,11 +67,16 @@ describe("SettingsScreen tabs", () => {
       expect(container.querySelector('[data-testid="check-updates-btn"]')).not.toBeNull();
       expect(container.querySelector('[data-testid="documents-panel"]')).toBeNull();
 
-      act(() => {
-        (container.querySelector('[data-testid="settings-tab-backup"]') as HTMLButtonElement).click();
-      });
-      expect(container.querySelector('[data-testid="lang-en"]')).toBeNull();
-      expect(container.querySelector('[data-testid="settings-save"]')).toBeNull();
+    } finally {
+      unmount();
+    }
+  });
+
+  it("sends old backup links to the merged tab", () => {
+    const { container, unmount } = renderSettings("/settings?tab=backup");
+    try {
+      expect(container.querySelector('[data-testid="lang-en"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="backup-panel"]')).not.toBeNull();
     } finally {
       unmount();
     }

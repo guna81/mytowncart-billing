@@ -177,3 +177,17 @@ export async function idbCommitPatches(
   for (const [key, value] of kvPuts) kv.put(value, key);
   await waitTx(tx);
 }
+
+/**
+ * Atomically wipe every object store in the hosted IndexedDB database
+ * (repository records, metadata, secrets, OAuth cache, backup status, and
+ * shop owner binding) so another shop can sign in cleanly.
+ */
+export async function idbClearAll(): Promise<void> {
+  const db = await open();
+  const tx = db.transaction([...ALL_STORES], "readwrite", { durability: "strict" } as IDBTransactionOptions);
+  for (const name of ALL_STORES) {
+    tx.objectStore(name).clear();
+  }
+  await waitTx(tx);
+}

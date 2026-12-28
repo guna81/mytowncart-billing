@@ -3,8 +3,13 @@ import { useEffect, useState, type FormEvent } from "react";
 import { DEMO_CASHIER_PIN, DEMO_OWNER_PIN, type User, type UserRole } from "@mytowncart-billing/storage";
 import { Button, Modal } from "./ui";
 import { t } from "../i18n";
-import { isDemo } from "../lib/hosted/session";
-import { getRepository } from "../lib/repository";
+import { loadConnection } from "../lib/connection";
+import { startDesktopOAuthSignIn } from "../lib/desktopOAuth";
+import { isAndroidApp, isHosted } from "../lib/hosted/mode";
+import { startAndroidOAuthSignIn, startHostedOAuthSignIn } from "../lib/hosted/oauth";
+import { getHostedRepository, isDemo } from "../lib/hosted/session";
+import { getRepository, isInTauri, isLanServer } from "../lib/repository";
+import { refreshLoginState } from "../lib/roles";
 import { useAppStore } from "../store/appStore";
 
 interface Props {
@@ -30,6 +35,10 @@ export function PinLockModal({
   const [error, setError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [hasUsers, setHasUsers] = useState<boolean | null>(null);
+  const [showForgot, setShowForgot] = useState(false);
+  const [canOAuthReset, setCanOAuthReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -47,6 +56,74 @@ export function PinLockModal({
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!showForgot) return;
+    let cancelled = false;
+    if (isLanServer() || isDemo()) {
+      setCanOAuthReset(false);
+      return;
+    }
+    if (isHosted()) {
+      setCanOAuthReset(true);
+      return;
+    }
+    if (isInTauri()) {
+      void Promise.all([
+        loadConnection().catch(() => null),
+        getRepository().getAppSetting("catalog.seller").catch(() => null),
+      ]).then(([conn, seller]) => {
+        if (!cancelled) setCanOAuthReset(Boolean(conn || seller));
+      });
+    } else {
+      setCanOAuthReset(false);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [showForgot]);
+
+  const handleOAuthPinReset = async () => {
+    setResetting(true);
+    setResetError(null);
+    try {
+      if (isHosted()) {
+        if (isAndroidApp()) {
+          const res = await startAndroidOAuthSignIn(getHostedRepository(), { purpose: "pin_reset" });
+          if (!res.ok) {
+            setResetError(
+              res.otherShop
+                ? t("users.forgot_other_shop")
+                : res.message || t("users.forgot_reset_failed"),
+            );
+            return;
+          }
+          await refreshLoginState();
+          useAppStore.getState().setCurrentUser(null);
+          useAppStore.getState().setIsLocked(false);
+          setShowForgot(false);
+          onClose?.();
+          return;
+        }
+        await startHostedOAuthSignIn({ purpose: "pin_reset" });
+        return;
+      }
+
+      if (isInTauri()) {
+        await startDesktopOAuthSignIn();
+        await getRepository().resetAllPins();
+        await refreshLoginState();
+        useAppStore.getState().setCurrentUser(null);
+        useAppStore.getState().setIsLocked(false);
+        setShowForgot(false);
+        onClose?.();
+      }
+    } catch (err) {
+      setResetError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setResetting(false);
+    }
+  };
 
   const handleSubmit = async (e?: FormEvent) => {
     if (e) e.preventDefault();
@@ -127,6 +204,63 @@ export function PinLockModal({
           <div className="pt-2 flex justify-center">
             <Button variant="primary" type="button" onClick={handleDismiss}>
               {t("common.cancel")}
+            </Button>
+          </div>
+        </div>
+      ) : showForgot ? (
+        <div className="space-y-3 text-xs text-gray-700" data-testid="pin-forgot-panel">
+          <p className="rounded-lg border border-gray-200 bg-gray-50 p-2.5">
+            {t("users.forgot_cashier_hint")}
+          </p>
+          {isLanServer() ? (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-amber-900">
+              {t("users.forgot_lan_hint")}
+            </p>
+          ) : (
+            <>
+              {canOAuthReset ? (
+                <div className="space-y-2 rounded-lg border border-blue-200 bg-blue-50/70 p-3">
+                  <p className="text-blue-950">{t("users.forgot_oauth_intro")}</p>
+                  <Button
+                    variant="primary"
+                    type="button"
+                    className="w-full"
+                    data-testid="pin-forgot-oauth"
+                    disabled={resetting}
+                    onClick={() => void handleOAuthPinReset()}
+                  >
+                    {resetting ? t("users.forgot_resetting") : t("users.forgot_oauth_btn")}
+                  </Button>
+                </div>
+              ) : null}
+              {isInTauri() ? (
+                <div className="space-y-1.5 rounded-lg border border-gray-200 bg-gray-50 p-2.5 text-gray-600">
+                  <p className="font-semibold text-gray-800">{t("users.forgot_desktop_title")}</p>
+                  <p>{t("users.forgot_desktop_steps")}</p>
+                  <code className="block rounded bg-gray-900 px-2 py-1.5 font-mono text-[11px] text-gray-100 break-all">
+                    sqlite3 mytowncart-billing.db &quot;DELETE FROM user_pins;&quot;
+                  </code>
+                </div>
+              ) : null}
+            </>
+          )}
+          {resetError ? (
+            <p className="rounded bg-red-50 p-2 text-xs font-medium text-red-600" data-testid="pin-forgot-error">
+              {resetError}
+            </p>
+          ) : null}
+          <div className="pt-1 flex justify-start">
+            <Button
+              variant="secondary"
+              type="button"
+              data-testid="pin-forgot-back"
+              disabled={resetting}
+              onClick={() => {
+                setShowForgot(false);
+                setResetError(null);
+              }}
+            >
+              {t("users.forgot_back")}
             </Button>
           </div>
         </div>
@@ -219,6 +353,22 @@ export function PinLockModal({
               {verifying ? t("common.saving") : t("users.unlock")}
             </Button>
           </div>
+
+          {!isDemo() ? (
+            <div className="pt-1 text-center">
+              <button
+                type="button"
+                className="text-xs font-medium text-blue-700 hover:text-blue-900 underline underline-offset-2 cursor-pointer"
+                data-testid="pin-forgot-link"
+                onClick={() => {
+                  setResetError(null);
+                  setShowForgot(true);
+                }}
+              >
+                {t("users.forgot_link")}
+              </button>
+            </div>
+          ) : null}
         </form>
       )}
     </Modal>

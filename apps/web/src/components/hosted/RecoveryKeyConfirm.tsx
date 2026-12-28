@@ -14,6 +14,7 @@ import { formatRecoveryKey, parseRecoveryKey } from "@mytowncart-billing/backup"
 
 import { t } from "../../i18n";
 import { newPrivateKey } from "../../lib/hosted/backupKey";
+import { downloadRecoverySheet, printRecoverySheet } from "../../lib/recoverySheet";
 
 const btnPrimary =
   "w-full rounded bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:bg-blue-300";
@@ -22,26 +23,10 @@ const btnSecondary =
 const inputCls =
   "mt-1 w-full rounded border border-gray-300 px-3 py-2 font-mono text-sm focus:border-blue-500 focus:outline-none";
 
-function printKey(key: string): void {
-  const w = window.open("", "_blank", "width=640,height=420");
-  if (!w) return;
-  // The key is base32 + spaces only; anything else is stripped before it goes into markup.
-  w.document.write(
-    `<!doctype html><title>MyTownCart Billing recovery key</title>` +
-      `<body style="font-family:sans-serif;padding:32px">` +
-      `<h2>MyTownCart Billing — recovery key</h2>` +
-      `<p style="font:bold 22px monospace;letter-spacing:2px">${key.replace(/[^A-Z0-9 -]/gi, "")}</p>` +
-      `<p>${new Date().toLocaleString()}</p>` +
-      `<p>Keep this safe. Without it, backups of this shop cannot be opened.</p></body>`,
-  );
-  w.document.close();
-  w.focus();
-  w.print();
-}
-
 export function RecoveryKeyConfirm(props: {
   title: string;
   intro: string;
+  shopName?: string;
   onConfirmed: (raw: Uint8Array) => Promise<void>;
   onCancel?: () => void;
 }) {
@@ -74,14 +59,28 @@ export function RecoveryKeyConfirm(props: {
       <p className="rounded border border-amber-300 bg-amber-50 p-3 text-center font-mono text-lg font-bold tracking-wider break-all" data-testid="hosted-key">
         {key}
       </p>
-      <div className="flex gap-2">
-        <button type="button" className={btnSecondary} onClick={() => printKey(key)}>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className={btnSecondary}
+          onClick={() => void printRecoverySheet(key, props.shopName)}
+          data-testid="recovery-key-print"
+        >
           {t("hosted.key_print")}
         </button>
         <button
           type="button"
           className={btnSecondary}
+          onClick={() => downloadRecoverySheet(key, props.shopName)}
+          data-testid="recovery-key-download"
+        >
+          {t("backup.key_download")}
+        </button>
+        <button
+          type="button"
+          className={btnSecondary}
           onClick={() => void navigator.clipboard.writeText(key).then(() => setCopied(true))}
+          data-testid="recovery-key-copy"
         >
           {copied ? t("hosted.key_copied") : t("hosted.key_copy")}
         </button>

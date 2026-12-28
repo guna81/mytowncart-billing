@@ -17,12 +17,14 @@ import {
   type UpsertResult,
 } from "@mytowncart-billing/connector-mytowncart";
 import type { Category, Item } from "@mytowncart-billing/storage";
+import { CloudBackupQuotaCard } from "../components/CloudBackupQuotaCard";
 import { Modal, PageHeader } from "../components/ui";
 import { t } from "../i18n";
 import { assignMarketplaceCategory } from "../lib/categoryAssign";
 import { triggerImmediateSync } from "../lib/autoSync";
 import { bindCatalogShop, clearConnection, loadConnection, saveConnection } from "../lib/connection";
 import { startDesktopOAuthSignIn } from "../lib/desktopOAuth";
+import { signOutKeepingData, signOutRemovingData } from "../lib/hosted/session";
 import { createAbortableConnector, getConnector } from "../lib/marketplace";
 import { isInTauri, openReleasePage } from "../lib/tauri";
 import { getRepository } from "../lib/repository";
@@ -536,6 +538,10 @@ export function MyTownCartScreen() {
   const [marketplace, setMarketplace] = useState<MarketplaceCategory[] | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [items, setItems] = useState<Item[]>([]);
+  const [signingOut, setSigningOut] = useState<"keep" | "remove" | null>(null);
+  const [signOutModalOpen, setSignOutModalOpen] = useState(false);
+  const [signOutBackupFailed, setSignOutBackupFailed] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
 
   const loadLocal = useCallback(async () => {
     const repo = getRepository();
@@ -623,6 +629,35 @@ export function MyTownCartScreen() {
     setPhase("disconnected");
   };
 
+  // Hosted web app: revokes the token and reloads into the sign-in gate; shop data stays.
+  const signOutKeep = async () => {
+    setSigningOut("keep");
+    setSignOutError(null);
+    setSignOutBackupFailed(false);
+    try {
+      await signOutKeepingData();
+    } catch (err) {
+      setSignOutError(errorText(err));
+      setSigningOut(null);
+    }
+  };
+
+  // Hosted web app: backs up first (unless skipped), revokes token, and wipes browser data.
+  const signOutRemove = async (skipBackup = false) => {
+    setSigningOut("remove");
+    setSignOutError(null);
+    try {
+      const res = await signOutRemovingData({ skipBackup });
+      if (!res.ok && res.reason === "backup_failed") {
+        setSignOutBackupFailed(true);
+        setSigningOut(null);
+      }
+    } catch (err) {
+      setSignOutError(errorText(err));
+      setSigningOut(null);
+    }
+  };
+
   if (phase === "boot") {
     return <p className="text-sm text-gray-500">{t("common.loading")}</p>;
   }
@@ -689,26 +724,40 @@ export function MyTownCartScreen() {
                   </p>
                 ) : null}
               </div>
-              {/* Hosted web app: sign-in is mandatory; sign out lives in Settings. */}
-              {isHosted() ? null : (
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    className={btnSecondary}
-                    data-testid="mtc-disconnect"
-                    onClick={() => void disconnect()}
-                  >
-                    {t("mtc.disconnect")}
-                  </button>
-                </div>
+              {isHosted() ? (
+                <button
+                  type="button"
+                  className={btnSecondary}
+                  data-testid="hosted-sign-out"
+                  disabled={signingOut !== null}
+                  onClick={() => {
+                    setSignOutError(null);
+                    setSignOutBackupFailed(false);
+                    setSignOutModalOpen(true);
+                  }}
+                >
+                  {t("hosted.sign_out")}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={btnSecondary}
+                  data-testid="mtc-disconnect"
+                  onClick={() => void disconnect()}
+                >
+                  {t("mtc.disconnect")}
+                </button>
               )}
             </div>
+            {signOutError ? <p className="mt-2 text-sm text-red-600">{signOutError}</p> : null}
             {profileError ? (
               <p className="mt-2 text-sm text-red-600" data-testid="mtc-profile-error">
                 {profileError}
               </p>
             ) : null}
           </section>
+
+          <CloudBackupQuotaCard />
 
           {profile?.subscription ? (
             <section
@@ -814,6 +863,90 @@ export function MyTownCartScreen() {
           )}
         </>
       )}
+
+      {isHosted() ? (
+        <Modal
+          isOpen={signOutModalOpen}
+          onClose={() => {
+            if (signingOut === null) setSignOutModalOpen(false);
+          }}
+          title={t("hosted.sign_out_title")}
+          dataTestId="hosted-sign-out-modal"
+        >
+          <div className="space-y-4 text-sm text-gray-700">
+            <p>{t("hosted.sign_out_intro")}</p>
+
+            {signOutBackupFailed ? (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 space-y-2" data-testid="hosted-sign-out-backup-failed">
+                <p className="font-semibold">{t("hosted.sign_out_backup_failed_title")}</p>
+                <p>{t("hosted.sign_out_backup_failed_desc")}</p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    className="rounded bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                    data-testid="hosted-sign-out-remove-anyway"
+                    disabled={signingOut !== null}
+                    onClick={() => void signOutRemove(true)}
+                  >
+                    {signingOut === "remove" ? t("hosted.sign_out_removing") : t("hosted.sign_out_remove_anyway")}
+                  </button>
+                  <button
+                    type="button"
+                    className={btnSecondary}
+                    disabled={signingOut !== null}
+                    onClick={() => setSignOutBackupFailed(false)}
+                  >
+                    {t("common.cancel")}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  className="w-full rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-left hover:bg-gray-50 disabled:opacity-50"
+                  data-testid="hosted-sign-out-keep"
+                  disabled={signingOut !== null}
+                  onClick={() => void signOutKeep()}
+                >
+                  <div className="font-semibold text-gray-900">
+                    {signingOut === "keep" ? t("hosted.signing_out") : t("hosted.sign_out_keep_btn")}
+                  </div>
+                  <div className="text-xs text-gray-500 mt-0.5">{t("hosted.sign_out_keep_desc")}</div>
+                </button>
+
+                <button
+                  type="button"
+                  className="w-full rounded-lg border border-red-200 bg-red-50/40 px-4 py-2.5 text-left hover:bg-red-50 disabled:opacity-50"
+                  data-testid="hosted-sign-out-remove"
+                  disabled={signingOut !== null}
+                  onClick={() => void signOutRemove(false)}
+                >
+                  <div className="font-semibold text-red-700">
+                    {signingOut === "remove" ? t("hosted.sign_out_removing") : t("hosted.sign_out_remove_btn")}
+                  </div>
+                  <div className="text-xs text-red-700/80 mt-0.5">{t("hosted.sign_out_remove_desc")}</div>
+                </button>
+              </div>
+            )}
+
+            {signOutError ? <p className="text-xs text-red-600">{signOutError}</p> : null}
+
+            {!signOutBackupFailed ? (
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  className={btnSecondary}
+                  disabled={signingOut !== null}
+                  onClick={() => setSignOutModalOpen(false)}
+                >
+                  {t("common.cancel")}
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </Modal>
+      ) : null}
     </div>
   );
 }

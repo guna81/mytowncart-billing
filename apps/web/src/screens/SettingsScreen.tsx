@@ -22,10 +22,12 @@ import { processLogoFile, SHOP_LOGO_KEY, SHOP_SEAL_KEY, SHOP_SIGNATURE_KEY } fro
 import { SignImageField } from "../components/SignImageField";
 import { useAppStore } from "../store/appStore";
 
-const SETTINGS_TABS = ["shop", "documents", "backup", "system"] as const;
+const SETTINGS_TABS = ["shop", "documents", "system"] as const;
 type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 function parseSettingsTab(value: string | null): SettingsTab {
+  // Backup lived in its own tab before it merged into "system"; keep old links working.
+  if (value === "backup") return "system";
   return SETTINGS_TABS.includes(value as SettingsTab) ? (value as SettingsTab) : "shop";
 }
 
@@ -359,22 +361,10 @@ export function SettingsScreen() {
         </div>
       ) : null}
 
-      {activeTab === "backup" ? (
-        <div className="space-y-6">
-          {isHosted() ? (
-            <HostedBackupPanel />
-          ) : (
-            <>
-              <BackupPanel />
-              <DemoDataPanel />
-              <ResetDataPanel />
-            </>
-          )}
-        </div>
-      ) : null}
-
       {activeTab === "system" ? (
         <div className="space-y-6">
+          {isHosted() ? <HostedBackupPanel /> : <BackupPanel />}
+
           <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-xs text-sm text-gray-600">
             <h2 className="font-semibold mb-2 text-gray-800">{t("settings.language")}</h2>
             <div className="flex flex-wrap gap-2 mt-2">
@@ -470,6 +460,8 @@ export function SettingsScreen() {
             <>
               <LanServerPanel />
               <DiagnosticsPanel />
+              {import.meta.env.DEV ? <DemoDataPanel /> : null}
+              <ResetDataPanel />
             </>
           ) : null}
         </div>

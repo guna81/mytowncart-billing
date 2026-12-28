@@ -31,7 +31,7 @@ import {
   useCloudBackupStatus,
 } from "../../lib/hosted/cloudBackup";
 import { ensureBackupKey, rememberRestoredKey, serverKeySetting, type KeyMode } from "../../lib/hosted/backupKey";
-import { BILLING_LANDING_URL, DESKTOP_DOWNLOAD_URL, isAndroidApp } from "../../lib/hosted/mode";
+import { DESKTOP_DOWNLOAD_URL, isAndroidApp } from "../../lib/hosted/mode";
 import {
   finishHostedOAuthCallback,
   hasOAuthCallback,
@@ -40,6 +40,7 @@ import {
 } from "../../lib/hosted/oauth";
 import { openPersistedRepository, writeRepositoryState, type PersistedRepository } from "../../lib/hosted/persistedRepository";
 import {
+  clearHostedBrowserData,
   isDemo,
   setDemo,
   setHostedRepository,
@@ -64,7 +65,7 @@ type Phase =
   | { kind: "checking" }
   | { kind: "storage_failed" }
   | { kind: "signin"; error?: string }
-  | { kind: "other_shop" }
+  | { kind: "other_shop"; existingShopName?: string }
   | { kind: "backups_failed"; message: string }
   | { kind: "restoring" }
   | { kind: "restore"; backups: CloudBackup[]; mode: KeyMode | null; serverKey: Uint8Array | null }
@@ -135,16 +136,7 @@ function DownloadLink() {
               className="inline-flex items-center gap-1 font-semibold text-[#1D4ED8] hover:text-[#1E40AF] underline underline-offset-2 decoration-blue-200 hover:decoration-[#1D4ED8] transition-colors"
               data-testid="hosted-download-desktop"
             >
-              {t("hosted.download_desktop")}
-            </a>
-            <a
-              href={BILLING_LANDING_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 font-medium text-slate-600 hover:text-slate-900 underline underline-offset-2 decoration-slate-300 hover:decoration-slate-500 transition-colors"
-              data-testid="hosted-see-features"
-            >
-              {t("hosted.see_features")}
+              {t("hosted.download_apps")}
             </a>
           </div>
         </div>
@@ -162,6 +154,17 @@ export function HostedGate({ children }: { children: ReactNode }) {
   const autoRestoreTriedRef = useRef(false);
   const stopSchedulerRef = useRef<(() => void) | null>(null);
   const bootRunIdRef = useRef(0);
+
+  const openOtherShop = useCallback(async () => {
+    let existingShopName: string | undefined;
+    try {
+      const profile = await persistedRef.current?.repo.getShopProfile();
+      if (profile?.name?.trim()) existingShopName = profile.name.trim();
+    } catch {
+      // Fall back to generic message if profile cannot be read.
+    }
+    setPhase({ kind: "other_shop", existingShopName });
+  }, []);
 
   const boot = useCallback(async () => {
     const runId = ++bootRunIdRef.current;
@@ -201,7 +204,7 @@ export function HostedGate({ children }: { children: ReactNode }) {
         if (isStale()) return;
         if (!result.ok) {
           if (result.otherShop) {
-            setPhase({ kind: "other_shop" });
+            await openOtherShop();
             return;
           }
           const msg =
@@ -323,7 +326,7 @@ export function HostedGate({ children }: { children: ReactNode }) {
     void requestPersistentStorage();
     if (isStale()) return;
     setPhase({ kind: "ready" });
-  }, []);
+  }, [openOtherShop]);
 
   useEffect(() => {
     void boot();
@@ -383,7 +386,7 @@ export function HostedGate({ children }: { children: ReactNode }) {
           initialError={phase.error}
           persisted={persistedRef.current}
           onSignedIn={() => void boot()}
-          onOtherShop={() => setPhase({ kind: "other_shop" })}
+          onOtherShop={() => void openOtherShop()}
           onDemo={() => {
             setDemo(true);
             window.location.reload();
@@ -392,15 +395,10 @@ export function HostedGate({ children }: { children: ReactNode }) {
       );
     case "other_shop":
       return (
-        <Screen>
-          <div className={errorBox} data-testid="hosted-other-shop">
-            <AlertIcon />
-            <p>{t("hosted.other_shop")}</p>
-          </div>
-          <button type="button" className={btnSecondary} onClick={() => setPhase({ kind: "signin" })}>
-            {t("hosted.retry")}
-          </button>
-        </Screen>
+        <OtherShopScreen
+          existingShopName={phase.existingShopName}
+          onRetry={() => setPhase({ kind: "signin" })}
+        />
       );
     case "backups_failed":
       return (
@@ -466,6 +464,83 @@ export function HostedGate({ children }: { children: ReactNode }) {
         </>
       );
   }
+}
+
+function OtherShopScreen(props: { existingShopName?: string; onRetry: () => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [clearError, setClearError] = useState<string | null>(null);
+
+  const handleClear = async () => {
+    setClearing(true);
+    setClearError(null);
+    try {
+      await clearHostedBrowserData();
+    } catch (err) {
+      setClearError(errorText(err));
+      setClearing(false);
+    }
+  };
+
+  return (
+    <Screen>
+      <div className={errorBox} data-testid="hosted-other-shop">
+        <AlertIcon />
+        <p>
+          {props.existingShopName
+            ? t("hosted.other_shop_named", { shop: props.existingShopName })
+            : t("hosted.other_shop")}
+        </p>
+      </div>
+
+      {!confirming ? (
+        <div className="space-y-2.5">
+          <button type="button" className={btnPrimary} onClick={props.onRetry}>
+            {t("hosted.retry")}
+          </button>
+          <button
+            type="button"
+            className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-red-200 bg-white px-4 py-2.5 text-sm font-medium text-red-700 hover:bg-red-50 hover:border-red-300 active:scale-[0.99] transition cursor-pointer"
+            data-testid="hosted-other-shop-clear"
+            onClick={() => setConfirming(true)}
+          >
+            {t("hosted.other_shop_clear_btn")}
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-sm text-amber-950" data-testid="hosted-other-shop-confirm-box">
+          <p className="font-semibold">{t("hosted.other_shop_clear_title")}</p>
+          <p className="text-xs leading-relaxed text-amber-900">
+            {t("hosted.other_shop_clear_warning")}
+          </p>
+          {clearError ? <p className="text-xs text-red-700">{clearError}</p> : null}
+          <div className="flex flex-col sm:flex-row gap-2 pt-1">
+            <button
+              type="button"
+              className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-700 active:scale-[0.99] transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              data-testid="hosted-other-shop-confirm"
+              disabled={clearing}
+              onClick={() => void handleClear()}
+            >
+              {clearing ? <Spinner className="h-4 w-4" /> : null}
+              {clearing ? t("hosted.other_shop_clearing") : t("hosted.other_shop_clear_confirm")}
+            </button>
+            <button
+              type="button"
+              className="flex-1 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition cursor-pointer disabled:opacity-50"
+              disabled={clearing}
+              onClick={() => {
+                setConfirming(false);
+                setClearError(null);
+              }}
+            >
+              {t("common.cancel")}
+            </button>
+          </div>
+        </div>
+      )}
+    </Screen>
+  );
 }
 
 function SignIn(props: {

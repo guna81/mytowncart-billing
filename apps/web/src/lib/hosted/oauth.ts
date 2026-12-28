@@ -44,6 +44,7 @@ interface PendingOAuth {
   clientId: string;
   redirectUri: string;
   createdAt: number;
+  purpose?: "signin" | "pin_reset";
 }
 
 type PendingOAuthMap = Record<string, PendingOAuth>;
@@ -55,7 +56,7 @@ interface CachedOAuthClient {
 }
 
 export type OAuthCallbackResult =
-  | { ok: true }
+  | { ok: true; pinsReset?: boolean }
   | { ok: false; otherShop: true }
   | { ok: false; otherShop?: false; code: string; message: string };
 
@@ -129,7 +130,7 @@ async function savePendingOAuth(pending: PendingOAuth): Promise<void> {
  * Start the OAuth Authorization Code + PKCE sign-in by redirecting the current
  * tab to MyTownCart's `/oauth/authorize/` endpoint.
  */
-export async function startHostedOAuthSignIn(): Promise<void> {
+export async function startHostedOAuthSignIn(opts?: { purpose?: "signin" | "pin_reset" }): Promise<void> {
   const redirectUri = oauthRedirectUri();
   const clientId = await getOrRegisterClientId(redirectUri);
   const state = generateRandomUrlSafe(24);
@@ -142,6 +143,7 @@ export async function startHostedOAuthSignIn(): Promise<void> {
     clientId,
     redirectUri,
     createdAt: Date.now(),
+    ...(opts?.purpose ? { purpose: opts.purpose } : {}),
   };
   await savePendingOAuth(pending);
 
@@ -228,6 +230,7 @@ export function finishHostedOAuthCallback(
  */
 export async function startAndroidOAuthSignIn(
   persisted: PersistedRepository | null,
+  opts?: { purpose?: "signin" | "pin_reset" },
 ): Promise<OAuthCallbackResult> {
   const { redirectUri } = await startLoopbackOAuth();
   try {
@@ -242,6 +245,7 @@ export async function startAndroidOAuthSignIn(
       clientId,
       redirectUri,
       createdAt: Date.now(),
+      ...(opts?.purpose ? { purpose: opts.purpose } : {}),
     });
 
     const authorizeUrl = getConnector().buildOAuthAuthorizeUrl({
@@ -363,8 +367,11 @@ async function completeOAuthParams(
   }
   await bindCatalogShop(me.sellerId);
   await saveConnection(token);
+  if (pending.purpose === "pin_reset" && persisted) {
+    await persisted.repo.resetAllPins();
+  }
   broadcastTabEvent({ type: "signed_in" });
-  return { ok: true };
+  return { ok: true, ...(pending.purpose === "pin_reset" ? { pinsReset: true } : {}) };
 }
 
 let inTabRefresh: Promise<boolean> | null = null;

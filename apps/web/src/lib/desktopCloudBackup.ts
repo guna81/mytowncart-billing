@@ -9,10 +9,11 @@
  * decrypt desktop backups and an existing hosted-web `managed` key is safe.
  */
 import { APP_VERSION } from "@mytowncart-billing/core";
+import { parseRecoveryKey } from "@mytowncart-billing/backup";
 import { MarketplaceError, type CloudBackup } from "@mytowncart-billing/connector-mytowncart";
 
 import { loadConnection } from "./connection";
-import { encryptMasterBackup, hasRecoveryKey } from "./cryptoStore";
+import { encryptMasterBackup, hasRecoveryKey, revealRecoveryKey } from "./cryptoStore";
 import { BACKUP_SCHEMA_VERSION } from "./fullBackup";
 import { getConnector } from "./marketplace";
 import { getRepository } from "./repository";
@@ -25,9 +26,12 @@ export const BACKUP_WRITE_SCOPE = "backups:write";
 export const DESKTOP_CLOUD_INTERVAL_MS = 24 * 60 * 60_000;
 export const DESKTOP_CLOUD_COOLDOWN_MS = 2 * 60_000;
 
+export type DesktopCloudKeyMode = "private" | "managed";
+
 export interface DesktopCloudSettings {
   enabled: boolean;
   lastSuccessAt: string | null;
+  keyMode: DesktopCloudKeyMode;
 }
 
 let inFlight: Promise<boolean> | null = null;
@@ -39,15 +43,16 @@ export function hasBackupWriteScope(scopes: readonly string[] | undefined): bool
 }
 
 export function parseDesktopCloudSettings(raw: string | null): DesktopCloudSettings {
-  if (!raw) return { enabled: false, lastSuccessAt: null };
+  if (!raw) return { enabled: false, lastSuccessAt: null, keyMode: "private" };
   try {
     const parsed = JSON.parse(raw) as Partial<DesktopCloudSettings>;
     return {
       enabled: parsed.enabled === true,
       lastSuccessAt: typeof parsed.lastSuccessAt === "string" && parsed.lastSuccessAt ? parsed.lastSuccessAt : null,
+      keyMode: parsed.keyMode === "managed" ? "managed" : "private",
     };
   } catch {
-    return { enabled: false, lastSuccessAt: null };
+    return { enabled: false, lastSuccessAt: null, keyMode: "private" };
   }
 }
 
@@ -61,6 +66,45 @@ export async function setDesktopCloudEnabled(enabled: boolean): Promise<DesktopC
   const next: DesktopCloudSettings = { ...current, enabled };
   await getRepository().setAppSetting(DESKTOP_CLOUD_BACKUP_KEY, JSON.stringify(next));
   return next;
+}
+
+/**
+ * Escrow the desktop app's existing OS-keychain recovery key with MyTownCart
+ * (`managed` mode) so signing in on a new PC can restore desktop cloud backups
+ * automatically. Only called when the seller explicitly opts in.
+ */
+export async function enableManagedDesktopKey(): Promise<DesktopCloudSettings> {
+  if (!isInTauri()) throw new Error("not_desktop");
+  const text = await revealRecoveryKey(invoke);
+  const key = text === null ? null : parseRecoveryKey(text);
+  if (key === null) throw new Error("no_recovery_key");
+  await getConnector().putBackupKey({ mode: "managed", key }, { replace: true });
+  const current = await getDesktopCloudSettings();
+  const next: DesktopCloudSettings = { ...current, keyMode: "managed" };
+  await getRepository().setAppSetting(DESKTOP_CLOUD_BACKUP_KEY, JSON.stringify(next));
+  return next;
+}
+
+/**
+ * Wipe the server-held recovery key copy and return desktop cloud backups to
+ * strict zero-knowledge (`private`) mode.
+ */
+export async function disableManagedDesktopKey(): Promise<DesktopCloudSettings> {
+  if (!isInTauri()) throw new Error("not_desktop");
+  await getConnector().putBackupKey({ mode: "private" }, { replace: true });
+  const current = await getDesktopCloudSettings();
+  const next: DesktopCloudSettings = { ...current, keyMode: "private" };
+  await getRepository().setAppSetting(DESKTOP_CLOUD_BACKUP_KEY, JSON.stringify(next));
+  return next;
+}
+
+/**
+ * Fetch the MyTownCart-managed recovery key for restoring on a new PC, or null
+ * when the account is in private mode or has no server-held key.
+ */
+export async function fetchManagedDesktopKey(): Promise<Uint8Array | null> {
+  const server = await getConnector().getBackupKey();
+  return server?.mode === "managed" ? server.key : null;
 }
 
 /**

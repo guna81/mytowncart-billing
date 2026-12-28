@@ -2,7 +2,7 @@
 
 The automated tests cover logic and the web screens in a browser. They do **not**
 run the Tauri window, a real SQLite file with old data, or a second device on the
-LAN. Run these on a **copy** of real shop data (Settings → Backup first).
+LAN. Run these on a **copy** of real shop data (Settings → Data & app → Backup first).
 
 ## 1. Upgrade an existing database (migration 0009)
 

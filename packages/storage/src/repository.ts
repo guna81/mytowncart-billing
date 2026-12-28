@@ -250,6 +250,12 @@ export interface BillingRepository {
   verifyPin(pin: string, requiredRole?: UserRole): Promise<User | null>;
   /** Ends the current login session (locks the terminal). */
   logout(): Promise<void>;
+  /**
+   * Clears all stored user PINs and returns the terminal to setup mode so an
+   * owner who forgot their PIN can set a new one after verifying identity
+   * (e.g. fresh MyTownCart OAuth sign-in). Not permitted over LAN.
+   */
+  resetAllPins(): Promise<void>;
   recordAuditLog(input: AuditLogInput): Promise<number>;
   listAuditLogs(limit?: number): Promise<AuditLog[]>;
 
