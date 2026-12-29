@@ -302,14 +302,27 @@ export async function startCloudBackupScheduler(
       setStatus({ lastSuccessAt: msg.lastSuccessAt, pending: msg.pending, lastError: null });
     }
   });
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "visible") tick();
+  };
   const timer = setInterval(tick, TICK_MS);
   window.addEventListener("online", tick);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+  }
+  // If the previous session left unsaved changes and we're online, back up
+  // right away instead of waiting a full tick interval (and flashing an
+  // overdue warning on launch).
+  tick();
 
   return () => {
     stopListening();
     stopTabSync();
     clearInterval(timer);
     window.removeEventListener("online", tick);
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
     onSignedOut = null;
   };
 }

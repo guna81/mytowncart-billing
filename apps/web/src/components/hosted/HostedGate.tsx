@@ -24,6 +24,7 @@ import {
 import { setRepository } from "../../lib/repository";
 import { getConnector } from "../../lib/marketplace";
 import {
+  backupNow,
   downloadAndOpen,
   listWebBackups,
   requestPersistentStorage,
@@ -41,6 +42,7 @@ import {
 import { openPersistedRepository, writeRepositoryState, type PersistedRepository } from "../../lib/hosted/persistedRepository";
 import {
   clearHostedBrowserData,
+  getHostedRepository,
   isDemo,
   setDemo,
   setHostedRepository,
@@ -441,7 +443,7 @@ export function HostedGate({ children }: { children: ReactNode }) {
       return (
         <>
           {children}
-          <div className="fixed bottom-3 left-1/2 z-50 -translate-x-1/2 flex items-center gap-3 rounded-full bg-amber-100 border border-amber-300 px-4 py-2 text-sm text-amber-900 shadow" data-testid="hosted-demo-banner">
+          <div className="fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom))] md:bottom-3 left-1/2 z-50 -translate-x-1/2 max-w-[calc(100%-1.5rem)] flex items-center gap-3 rounded-full bg-amber-100 border border-amber-300 px-4 py-2 text-sm text-amber-900 shadow" data-testid="hosted-demo-banner">
             <span>{t("hosted.demo_banner")}</span>
             <button
               type="button"
@@ -887,16 +889,54 @@ function Restore(props: {
 function BackupOverdueNotice() {
   const status = useCloudBackupStatus();
   const [now, setNow] = useState(() => Date.now());
+  const [dismissed, setDismissed] = useState(false);
+
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 5 * 60_000);
     return () => clearInterval(timer);
   }, []);
-  if (!status.pending || status.lastSuccessAt === null) return null;
+
+  useEffect(() => {
+    if (!status.pending) setDismissed(false);
+  }, [status.pending]);
+
+  if (dismissed || status.running || !status.pending || status.lastSuccessAt === null) return null;
   const hours = Math.floor((now - Date.parse(status.lastSuccessAt)) / 3_600_000);
   if (hours < 24) return null;
+
+  const handleBackupNow = () => {
+    const persisted = getHostedRepository();
+    if (persisted) void backupNow(persisted);
+  };
+
   return (
-    <div className="fixed bottom-3 right-3 z-50 max-w-sm rounded border border-red-300 bg-red-50 px-4 py-2 text-sm text-red-800 shadow" data-testid="hosted-backup-overdue">
-      {t("hosted.backup_overdue", { hours })}
+    <div
+      role="alert"
+      className="fixed left-3 right-3 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] md:left-auto md:bottom-3 md:right-3 z-50 md:max-w-sm rounded-lg border border-red-300 bg-red-50 px-3.5 py-2.5 text-sm text-red-800 shadow-md flex items-start gap-2.5"
+      data-testid="hosted-backup-overdue"
+    >
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <p>{t("hosted.backup_overdue", { hours })}</p>
+        <button
+          type="button"
+          onClick={handleBackupNow}
+          data-testid="hosted-backup-overdue-retry"
+          className="text-xs font-semibold text-red-900 underline underline-offset-2 hover:text-red-950 cursor-pointer"
+        >
+          {t("hosted.backup_now")}
+        </button>
+      </div>
+      <button
+        type="button"
+        onClick={() => setDismissed(true)}
+        aria-label={t("common.close")}
+        data-testid="hosted-backup-overdue-dismiss"
+        className="shrink-0 rounded p-1 text-red-700 hover:bg-red-100 hover:text-red-900 cursor-pointer"
+      >
+        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
     </div>
   );
 }

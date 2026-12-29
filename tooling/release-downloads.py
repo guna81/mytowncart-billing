@@ -6,6 +6,16 @@ import shutil
 import subprocess
 
 
+# Both macOS builds share one runner, so each must search only its own target folder.
+MACOS_TARGETS = {"macos-arm64": "aarch64-apple-darwin", "macos-x64": "x86_64-apple-darwin"}
+
+
+def search_root(platform: str) -> Path:
+    if platform == "android":
+        return Path("apps/android/android/app/build/outputs/apk")
+    return Path("apps/desktop/src-tauri/target") / MACOS_TARGETS.get(platform, "")
+
+
 def find_installer(root: Path, platform: str, extension: str) -> Path:
     if platform == "android":
         # Prefer a signed release APK when present, otherwise fall back to debug APK.
@@ -59,11 +69,6 @@ def prepare(root: Path, output: Path, platform: str) -> list[Path]:
 
 if __name__ == "__main__":
     platform = os.environ["DOWNLOAD_PLATFORM"]
-    default_root = (
-        Path("apps/android/android/app/build/outputs/apk")
-        if platform == "android"
-        else Path("apps/desktop/src-tauri/target")
-    )
-    assets = prepare(default_root, Path("release-downloads"), platform)
+    assets = prepare(search_root(platform), Path("release-downloads"), platform)
     subprocess.run(["gh", "release", "upload", os.environ["RELEASE_TAG"],
                     *map(str, assets), "--clobber"], check=True)

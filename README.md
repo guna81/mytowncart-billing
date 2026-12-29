@@ -21,8 +21,7 @@ orders and stock when online. Visit the [MyTownCart platform](https://mytowncart
 [Features](#billing-and-inventory-features) ·
 [Getting started](#getting-started-with-your-shop) ·
 [Developer setup](#developer-setup) ·
-[Documentation](docs/README.md) ·
-[Releases](https://github.com/guna81/mytowncart-billing/releases)
+[Documentation](docs/README.md)
 
 ## Screenshots
 
@@ -36,29 +35,23 @@ orders and stock when online. Visit the [MyTownCart platform](https://mytowncart
 
 ## Download MyTownCart Billing
 
-- [Windows (64-bit EXE)](https://github.com/guna81/mytowncart-billing/releases/download/v0.1.12/MyTownCart-Billing-v0.1.12-windows-x64.exe) · [MSI](https://github.com/guna81/mytowncart-billing/releases/download/v0.1.12/MyTownCart-Billing-v0.1.12-windows-x64.msi)
-- [Android (APK — offline + Bluetooth thermal printing)](https://github.com/guna81/mytowncart-billing/releases/latest/download/MyTownCart-Billing-android.apk)
-- [macOS — Apple Silicon (M1 and newer)](https://github.com/guna81/mytowncart-billing/releases/download/v0.1.12/MyTownCart-Billing-v0.1.12-macos-arm64.dmg)
-- [macOS — Intel](https://github.com/guna81/mytowncart-billing/releases/download/v0.1.12/MyTownCart-Billing-v0.1.12-macos-x64.dmg)
-- [Linux — Debian / Ubuntu (64-bit)](https://github.com/guna81/mytowncart-billing/releases/download/v0.1.12/MyTownCart-Billing-v0.1.12-linux-x64.deb)
-- [Linux — AppImage (64-bit)](https://github.com/guna81/mytowncart-billing/releases/download/v0.1.12/MyTownCart-Billing-v0.1.12-linux-x64.AppImage)
+- [Windows (64-bit EXE)](https://billing.mytowncart.com/downloads/MyTownCart-Billing-windows-x64.exe) · [MSI](https://billing.mytowncart.com/downloads/MyTownCart-Billing-windows-x64.msi)
+- [Android (APK — offline + Bluetooth thermal printing)](https://billing.mytowncart.com/downloads/MyTownCart-Billing-android.apk)
+- [macOS — Apple Silicon (M1 and newer)](https://billing.mytowncart.com/downloads/MyTownCart-Billing-macos-arm64.dmg)
+- [macOS — Intel](https://billing.mytowncart.com/downloads/MyTownCart-Billing-macos-x64.dmg)
+- [Linux — Debian / Ubuntu (64-bit)](https://billing.mytowncart.com/downloads/MyTownCart-Billing-linux-x64.deb)
 
-**Version 0.1.11 is available:** [v0.1.12 release notes](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.12).
 macOS and Linux are community builds; a failed platform build may have no download.
-Releases are published automatically when a version tag is pushed; the
-[website download section](https://billing.mytowncart.com/download/#download)
-follows the latest release and has install notes for each device
-([how releases work](docs/RELEASING.md)).
-
-See [all releases](https://github.com/guna81/mytowncart-billing/releases) for available
-installers and `checksums-<platform>.txt` files. Builds are unsigned; read the
+The [download page](https://billing.mytowncart.com/download/#download) shows the current version and has
+install notes and checksums for each device
+([how releases work](docs/RELEASING.md)). Builds are unsigned; read the
 [installation notes](#installing-a-release-build) before installing.
 
 ## Recent improvements
 
 The current release adds a restructured Add Item form with sticky footer, POS quick cash tender chips (Exact, ₹100, ₹200, ₹500, ₹2000), single-line collapsed held bills, always-visible Save & Print action, responsive hourly sales heatmaps, contrast improvements, sales dashboard and charts, discounts and split payments, customer balances and payment collection, returns and credit notes, suppliers and purchase receiving, stock audits, barcode labels, day-end cash reconciliation, PIN login with owner and cashier roles, loyalty balances, and English, Tamil and Hindi. Reports include profit summaries and GSTR-1 CSV datasets.
 
-The latest published installer is **v0.1.12**. See [what changed](docs/WHATS-NEW.md) and [screen workflows](docs/SCREENS.md) for instructions.
+See [what changed](docs/WHATS-NEW.md) and [screen workflows](docs/SCREENS.md) for instructions.
 
 ## Billing and inventory features
 
@@ -80,7 +73,7 @@ The latest published installer is **v0.1.12**. See [what changed](docs/WHATS-NEW
 ## Getting started with your shop
 
 1. Install a desktop build from the
-   [GitHub Releases page](https://github.com/guna81/mytowncart-billing/releases),
+   [download page](https://billing.mytowncart.com/download/),
    or follow the [developer setup](#developer-setup) to build from source.
 2. Open the app and enter your shop name, GST settings, and invoice prefix.
 3. Add products with prices, barcodes, and opening stock, or import a product CSV.
@@ -191,13 +184,12 @@ Builds are **unsigned** (zero-spend, see `DECISIONS.md` B0-6):
      xattr -cr "/Applications/MyTownCart Billing.app"
      ```
   3. Launch **MyTownCart Billing** normally from Applications or Spotlight.
-- **Linux (unsupported community build):** For AppImage, grant execution permission:
-  `chmod +x MyTownCart-Billing-linux-x64.AppImage` and run. For Debian/Ubuntu, install
+- **Linux (unsupported community build):** For Debian/Ubuntu, install
   with `sudo dpkg -i MyTownCart-Billing-linux-x64.deb`.
 
-Automatic installation is not enabled (`DECISIONS.md` B4-2). The development
-source checks GitHub Releases at launch (at most once per 24 hours) and from
-Settings. **Update available** opens the release page for a manual download.
+Automatic installation is not enabled (`DECISIONS.md` B4-2). The app checks
+billing.mytowncart.com at launch (at most once per 24 hours) and from
+Settings. **Update available** opens the download page for a manual download.
 Back up first, then run the new installer; the SQLite database is kept in the app-data dir
 and survives the reinstall.
 
