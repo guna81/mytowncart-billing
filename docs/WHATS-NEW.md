@@ -2,14 +2,16 @@
 
 Reviewed against the working source on November 6, 2026.
 
-## Unreleased
-
-- **Account page:** the MyTownCart page is now **Account**, and holds sign out and the cloud storage bar.
-- **Data & app tab:** *Backup & data* and *App & system* are now one Settings tab.
-
 ## Release status
 
-The latest published installer is [v0.1.13](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.13).
+The latest published installer is [v0.1.14](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.14).
+
+### New in v0.1.14
+
+- **Account page & Data & app tab:** the MyTownCart page is now **Account** (holding sign out and the cloud storage bar), and *Backup & data* and *App & system* are combined into one **Data & app** Settings tab.
+- **Recovery key verification & PIN reset flow:** added recovery key verification (`VerifyRecoveryKeyBox`), printable/saveable recovery sheet, and a PIN reset flow for locked accounts across desktop and hosted web/Android.
+- **Barcode scanning & mobile UI polish:** prefer native `BarcodeDetector` with canvas fallback for faster camera scanning, plus mobile navigation and layout polish.
+- **Versioned download filenames:** download page serves versioned installer filenames with revalidation headers so browsers never serve stale cached installers.
 
 ### New in v0.1.13
 
