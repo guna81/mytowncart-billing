@@ -4,7 +4,12 @@ Reviewed against the working source on November 6, 2026.
 
 ## Release status
 
-The latest published installer is [v0.1.14](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.14).
+The latest published installer is [v0.1.15](https://github.com/guna81/mytowncart-billing/releases/tag/v0.1.15).
+
+### New in v0.1.15
+
+- **Hosted & Android cloud backup reliability:** automatically back up pending changes on app launch and when returning to the app, move the overdue backup notice above the mobile bottom navigation bar, and add **Back up now** and dismiss buttons.
+- **macOS release downloads:** fixed installer asset packaging so macOS downloads always match their target architecture.
 
 ### New in v0.1.14
 
